@@ -1094,6 +1094,8 @@ export default function ContractTeamReportingPage() {
   const [builderName, setBuilderName] = useState('');
   const [builderSection, setBuilderSection] = useState<ViewSection>('Custom');
   const [builderScope, setBuilderScope] = useState<'public' | 'personal'>('personal');
+  // Folder picked in the Save section; applied on save (never moves the open report on its own).
+  const [builderFolder, setBuilderFolder] = useState(DEFAULT_VIEW_FOLDER);
   const [builderSaving, setBuilderSaving] = useState(false);
   const [builderColorCol, setBuilderColorCol] = useState<string | null>(null);
   // Field filters inherited from the view you started from (e.g. Type of
@@ -1121,6 +1123,7 @@ export default function ContractTeamReportingPage() {
     setBuilderFilterGroups([]);
     setBuilderName('');
     setBuilderSection('Custom');
+    setBuilderFolder(DEFAULT_VIEW_FOLDER);
     setExcludedFilters({});
     setTextExcludeFilters({});
     setTextIncludeFilters({});
@@ -1182,6 +1185,9 @@ export default function ContractTeamReportingPage() {
     if (!showViewBuilder || builderDraft) return;
     setBuilderName(activeView.builtin ? '' : activeView.name);
     setBuilderSection(activeView.builtin ? 'Custom' : activeView.section);
+    // A copy starts with the same scope and folder as the report it is made from.
+    setBuilderScope(activeView.id.startsWith('personal-') ? 'personal' : 'public');
+    setBuilderFolder(folderOfView(activeView));
     // Only a pipeline SELECTION (equals / in) maps to the pipeline ticks; "not equals Construction" (Finance NEW views) stays a field filter.
     const isPipelineSelection = (f: ViewFilter) => f.field === 'pipelineId' && (f.operator === 'equals' || f.operator === 'in');
     const pipelineFilter = activeView.filters.find(isPipelineSelection);
@@ -1293,11 +1299,19 @@ export default function ContractTeamReportingPage() {
         sorts: sortLevels,
         createdBy: userEmail || undefined,
       };
+      // Point the remembered view at the new one first: the reload after a public save
+      // re-applies the remembered view, which must be the new report, not its template.
+      const previousId = localStorage.getItem('ctr-view-id');
+      localStorage.setItem('ctr-view-id', view.id);
       if (await persistView(view, builderScope)) {
+        if (builderScope === 'public' && canDeleteAnyView(userEmail) && builderFolder !== DEFAULT_VIEW_FOLDER) {
+          await moveViewToFolder(view, builderFolder);
+        }
         setBuilderDraft(false);
         setActiveViewId(view.id);
-        localStorage.setItem('ctr-view-id', view.id);
         setShowViewBuilder(false);
+      } else if (previousId) {
+        localStorage.setItem('ctr-view-id', previousId);
       }
     } finally {
       setBuilderSaving(false);
@@ -1324,6 +1338,9 @@ export default function ContractTeamReportingPage() {
         sorts: sortLevels,
       };
       if (await persistView(view, scope)) {
+        if (scope === 'public' && canDeleteAnyView(userEmail) && builderFolder !== folderOfView(activeView)) {
+          await moveViewToFolder(view, builderFolder);
+        }
         setShowViewBuilder(false);
       }
     } finally {
@@ -2892,13 +2909,13 @@ export default function ContractTeamReportingPage() {
                     onChange={(e) => setBuilderName(e.target.value)}
                     className={`w-full px-1.5 py-0.5 mb-1 text-[10px] ${t.inputBg} border ${t.inputBorder} rounded ${t.headerText} placeholder-gray-500 focus:outline-none`}
                   />
-                  {!builderDraft && canDeleteAnyView(userEmail) && !activeView.id.startsWith('personal-') && (
+                  {canDeleteAnyView(userEmail) && builderScope === 'public' && (
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <label className={`text-[10px] ${t.headerText}`}>Folder:</label>
                       <select
-                        value={folderOfView(activeView)}
-                        onChange={(e) => moveViewToFolder(activeView, e.target.value)}
-                        title={`Move "${activeView.name}" to another folder (saved for everyone)`}
+                        value={builderFolder}
+                        onChange={(e) => setBuilderFolder(e.target.value)}
+                        title="Folder the report is saved into when you press Save as NEW view or Update"
                         className={`text-[10px] ${t.inputBg} border ${t.inputBorder} rounded px-1 py-0.5 ${t.headerText}`}
                       >
                         {viewFolders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
