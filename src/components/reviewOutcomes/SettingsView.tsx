@@ -190,8 +190,8 @@ export default function SettingsView({ settings, recorder, demo = false, names =
           </label>
         </div>
         <div className="mt-1 text-xs text-gray-500">
-          With DB + GHL, clicking an outcome also sets the GHL appointment status: Showed = showed, No show / Not sat = noshow,
-          Invalid (DNQ) = invalid, Cancelled = cancelled. Clearing leaves GHL unchanged; DNQ reasons stay in the DB.
+          With DB + GHL, clicking an outcome also sets the GHL appointment status: Showed = showed, No show = noshow,
+          Showed - DNQ = showed (DNQ is kept in the tool only), Cancelled = cancelled. Clear outcome puts GHL back to confirmed (never new, which cancels the Google invite); DNQ reasons stay in the DB.
           Values filled from the calendar schedule sheet are never written. Demo never writes. Click Save settings to apply.
         </div>
       </div>

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addDays, KIND_LABEL, MIN_YMD, NOTE_NEXT_ACTIONS, sydYmd, type ReviewData, type ReviewMeeting, type ReviewSettings } from '@/lib/reviewOutcomes/types';
+import { addDays, KIND_LABEL, MIN_YMD, NOTE_NEXT_ACTIONS, outcomeLabel, sydYmd, type ReviewData, type ReviewMeeting, type ReviewSettings } from '@/lib/reviewOutcomes/types';
 import { demoData } from '@/lib/reviewOutcomes/demo';
 import { meetingSourceTitle } from '@/lib/reviewOutcomes/meetingSource';
 import MorePanel from '@/components/reviewOutcomes/MorePanel';
@@ -19,7 +19,7 @@ import { weekStart as statsWeekStart, WEEK_RULE } from '@/lib/reviewOutcomes/sta
 type Tab = 'day' | 'lists' | 'stats' | 'sales' | 'settings';
 
 const GHL_NOTE_LABEL = "Posted to the client's contact notes (shows under the linked opportunity)";
-const CONFIRM_TOAST = 'Demo: would set GHL status = confirmed and prefix the invite title with CONFIRMED (not written in demo)';
+const CONFIRM_TOAST = 'Demo: would put CONFIRMED in front of the GHL invite title (not written in demo)';
 const who = (email: string | null) => (email ? email.split('@')[0].replace(/[._]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '');
 const longDate = (ymd: string) => new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const needsNextAction = (outcome: string | null) => /^cancelled$/i.test(outcome || '');
@@ -112,12 +112,12 @@ function MeetingRow({ m, settings, canEdit, userName, won, onRecord, onMore, onC
       <div className="col-start-2 mt-1 md:col-start-auto md:mt-0">
        <div className="flex flex-wrap items-start gap-1 md:flex-nowrap md:justify-end">
         <div className="mr-1 flex flex-col items-start">
-          <label title={m.confirmed ? `Confirmed${m.confirmedBy ? ` by ${who(m.confirmedBy)}` : ''} - untick to put the GHL status back and remove CONFIRMED from the title` : 'Tick to set the GHL status to confirmed and put CONFIRMED in front of the invite title'}
+          <label title={m.confirmed ? `Confirmed${m.confirmedBy ? ` by ${who(m.confirmedBy)}` : ''} - untick to remove CONFIRMED from the GHL title` : 'Tick to put CONFIRMED in front of the GHL invite title (the status and outcome are not changed)'}
             className={`inline-flex items-center gap-1 text-[11px] font-medium ${m.confirmed ? 'text-green-700' : 'text-gray-500'}`}>
             <input type="checkbox" checked={m.confirmed} disabled={!canEdit} onChange={(e) => onConfirm(m, e.target.checked)} className="h-3.5 w-3.5 accent-green-600" aria-label="Confirmed" />
             Confirmed
           </label>
-          {m.confirmed && <span className="mt-0.5 rounded bg-green-600 px-1 text-[10px] font-bold tracking-wide text-white" title={`Confirmed in this tool${m.confirmedBy ? ` by ${who(m.confirmedBy)}` : ''}`}>CONFIRMED</span>}
+          {m.confirmed && <span className="mt-0.5 rounded bg-green-600 px-1 text-[10px] font-bold tracking-wide text-white" title={`CONFIRMED is at the start of the GHL title${m.confirmedBy ? ` by ${who(m.confirmedBy)}` : ''}`}>CONFIRMED</span>}
         </div>
         {(() => {
           const locked = false; // TLC lock deferred (JT 12/11): tick/untick allowed at any time
@@ -135,12 +135,12 @@ function MeetingRow({ m, settings, canEdit, userName, won, onRecord, onMore, onC
             <button key={o} disabled={!canEdit}
               onClick={() => { if (!on) onRecord(m, o); }}
               className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium ${on ? outcomeStyle(o).on : `bg-white ${outcomeStyle(o).off}`} disabled:cursor-default`}>
-              {o}
+              {outcomeLabel(o)}
             </button>
           );
         })}
         {m.outcome && !settings.outcomes.includes(m.outcome) && (
-          <span className={`rounded-full border px-2 py-0.5 text-xs ${outcomeStyle(m.outcome).on}`}>{m.outcome}</span>
+          <span className={`rounded-full border px-2 py-0.5 text-xs ${outcomeStyle(m.outcome).on}`}>{outcomeLabel(m.outcome)}</span>
         )}
         <div className="ml-1 flex w-[150px] min-w-0 items-center gap-0.5" data-testid="note-cell">
           <div className={`min-w-0 flex-1 truncate rounded border px-1 py-0.5 text-[11px] ${noteLine ? 'text-gray-800' : 'text-gray-400'}`} title={m.note || ''}>{noteLine || 'Note'}</div>
@@ -162,7 +162,7 @@ function MeetingRow({ m, settings, canEdit, userName, won, onRecord, onMore, onC
             {srcLabel}
             <HelpDot text={m.outcomeSource === 'ghl'
               ? "This is the appointment's status in GHL. To change it, press another outcome (GHL is updated too) or change it in GHL."
-              : `Not set in this tool (${srcLabel}). Press another outcome to change it, or "clear" to remove it.`} />
+              : `Not set in this tool (${srcLabel}). Press another outcome to change it, or "clear outcome" to remove it.`} />
           </span>
         )}
         {m.movedFrom && (
@@ -172,8 +172,8 @@ function MeetingRow({ m, settings, canEdit, userName, won, onRecord, onMore, onC
         )}
         {canEdit && (m.outcomeSource === 'tool' || m.outcomeSource === 'sheet') && (
           <span className="inline-flex items-center gap-0.5">
-            <button onClick={() => onRecord(m, null)} className="text-[11px] text-gray-400 hover:text-red-600">clear</button>
-            <HelpDot text="Removes this outcome here and in GHL: the GHL appointment goes back to Confirmed (if ticked) or New." />
+            <button onClick={() => onRecord(m, null)} className="text-[11px] text-gray-400 hover:text-red-600">clear outcome</button>
+            <HelpDot text="Removes only this outcome, here and in GHL: the GHL appointment goes back to Confirmed status, so its Google invite is kept (it is never set to New, which cancels the invite). The Confirmed tick and the title are not changed." />
           </span>
         )}
         {m.noteGhlError && <span className="text-[11px] font-medium text-red-600" title={m.noteGhlError}>Note not posted to GHL ({m.noteGhlError})</span>}

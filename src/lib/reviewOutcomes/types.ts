@@ -121,12 +121,18 @@ export interface SalesData {
 
 /** No longer an outcome (JT 27/11): a meeting moved in GHL simply sits at its new date. Saved values are hidden. */
 export const RETIRED_OUTCOME = 'Rescheduled';
+/** Not sat is retired (JT 2/12): past Not sat meetings count as No show. */
+export const NOT_SAT = 'Not sat';
+export const normOutcome = (o: string) => (o === NOT_SAT ? 'No show' : o);
+/** DNQ (JT 2/12): a tool-only sub-value under GHL Showed. Stored as 'Invalid (DNQ)' so history keeps counting the same. */
+export const DNQ_OUTCOME = 'Invalid (DNQ)';
+export const outcomeLabel = (o: string) => (o === DNQ_OUTCOME ? 'Showed - DNQ' : o);
 
 export const NOTE_REASONS = ["Can't afford", 'Timing', 'Went elsewhere', 'Other'];
 export const NOTE_NEXT_ACTIONS = ['Call to rebook', 'Nurture', 'No action'];
 
 export const DEFAULT_SETTINGS: ReviewSettings = {
-  outcomes: ['Showed', 'No show', 'Invalid (DNQ)', 'Cancelled', 'Not sat'],
+  outcomes: ['Showed', 'No show', 'Invalid (DNQ)', 'Cancelled'],
   invalidReasons: ["Can't afford to buy again", 'Not ready', 'Waiting on a sale', 'Restructure', 'Divorce'],
   // Seeded from staff seen on Portfolio Review invites (JT 31/10: Carmen is a referrer, not Call Centre).
   callCentre: [
@@ -161,7 +167,7 @@ export function dataSourceLines(s: Pick<ReviewSettings, 'ghlOnlyFrom'>): string[
   return [
     dataSourceText(s),
     `Meetings, date, consultant and GHL status: GHL Portfolio Review Meeting, Presentation Meeting One and Cashflow Club Induction Call calendars (Cashflow Club from ${dmyOf(CASHFLOW_CLUB_FROM)}; follow-up meetings excluded).`,
-    'Moved meetings: to reschedule, move the appointment in GHL. It keeps its booker, shows only at its new date ("Moved from …") and counts once there; when it moves (another day or only another time), an outcome already saved is cleared and GHL goes back to New, unconfirmed. A meeting cancelled and rebooked instead counts as two meetings (one Cancelled, one Booked).',
+    'Moved meetings: to reschedule, move the appointment in GHL. It keeps its booker, shows only at its new date ("Moved from …") and counts once there; when it moves (another day or only another time), an outcome already saved is cleared in the tool. If it was Confirmed, CONFIRMED is taken off its GHL title so it can be confirmed again. Its GHL status and Google invite stay as they are. A meeting cancelled and rebooked instead counts as two meetings (one Cancelled, one Booked).',
     `Booker: the user who created the GHL appointment, else a Call Centre person on the Google invite (only when GHL has no creator), else the Agent on ${copy}${until}. Self-booked = the consultant created it in GHL: it needs an outcome and gets no CC credit. Booked online = no booker, and the client booked through a GHL booking link: no CC credit.`,
     `Sat / DNQ: the outcome recorded in this tool, else ${copy}'s Sat? column for Presentation Meeting One${until}, else the GHL status. Some Portfolio Review outcomes${until} come from a one-off import of the sheet.`,
     `Google Meet vs face-to-face (Presentation Meeting One): ${copy}${until} for Mar-Nov 2026; otherwise the GHL appointment location (Google Meet link = Google, an address = F2F). There is no New Lead / Referral split: Meeting source replaces it.`,

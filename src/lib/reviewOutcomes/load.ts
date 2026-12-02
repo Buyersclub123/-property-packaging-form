@@ -2,7 +2,7 @@ import { getDb } from '@/lib/db';
 import { ensureReviewTables } from './store';
 import { ghlLocationId, ghlUsers, SECOND_MEETING_CALENDAR_ID } from './sync';
 import { matchMeetings, prepareGcal, type RawGcal } from './match';
-import { addDays, CASHFLOW_CLUB_FROM, kindOfCalendar, MIN_YMD, RETIRED_OUTCOME, sydYmd, utcCover, type GcalEvent, type MeetingMode, type ScheduleInfo, type OutcomeSource, type ReviewMeeting, type ReviewViewer } from './types';
+import { addDays, CASHFLOW_CLUB_FROM, kindOfCalendar, MIN_YMD, DNQ_OUTCOME, normOutcome, RETIRED_OUTCOME, sydYmd, utcCover, type GcalEvent, type MeetingMode, type ScheduleInfo, type OutcomeSource, type ReviewMeeting, type ReviewViewer } from './types';
 
 // Reads meetings for Sydney days from..to from the cache, with recorded outcomes and the matching Google event.
 
@@ -140,15 +140,22 @@ export async function loadMeetings(_viewer: ReviewViewer, from: string, to: stri
     })
     .map(({ r, startIso, t, ymd, name }) => {
       const status = String(r.ghl_status || '');
-      const dbOutcome = r.outcome && r.outcome !== RETIRED_OUTCOME && (r.source !== 'sheet' || sheetOk(ymd)) ? String(r.outcome) : null;
+      const dbOutcome = r.outcome && r.outcome !== RETIRED_OUTCOME && (r.source !== 'sheet' || sheetOk(ymd)) ? normOutcome(String(r.outcome)) : null;
       // A meeting still to come can't have showed / no-showed: such a GHL status is left over from before a move.
       const ghlOutcome = t > now && (status === 'showed' || status === 'noshow') ? null : GHL_OUTCOME[status] || null;
       const kind = kindOf(r);
       const nl = kind === 'NL';
       const snap = nl ? snapByAppt.get(String(r.appointment_id)) : undefined;
       const sr = snap?.schedule || undefined;
-      const schedOutcome = snap?.outcome && snap.outcome !== RETIRED_OUTCOME ? snap.outcome : null;
-      const outcomeSource: OutcomeSource | null = dbOutcome ? (r.source === 'sheet' ? 'sheet' : 'tool') : schedOutcome ? 'schedule' : ghlOutcome ? 'ghl' : null;
+      const schedOutcome = snap?.outcome && snap.outcome !== RETIRED_OUTCOME ? normOutcome(snap.outcome) : null;
+      // From the GHL-only date (JT 2/12, item 1): GHL's status is the outcome, and DNQ is the tool's sub-value under Showed.
+      // Before it, history stays frozen (item 11): tool, then the Calendar Schedule copy, then GHL.
+      const live = !sheetOk(ymd);
+      const liveOutcome = ghlOutcome === 'Showed' && dbOutcome === DNQ_OUTCOME ? DNQ_OUTCOME : ghlOutcome;
+      const outcome = live ? liveOutcome : dbOutcome || schedOutcome || ghlOutcome;
+      const outcomeSource: OutcomeSource | null = live
+        ? (liveOutcome ? (dbOutcome === liveOutcome ? 'tool' : 'ghl') : null)
+        : dbOutcome ? (r.source === 'sheet' ? 'sheet' : 'tool') : schedOutcome ? 'schedule' : ghlOutcome ? 'ghl' : null;
       const m = kind === 'PR' ? matches.get(String(r.appointment_id)) : undefined;
       const ev = m ? eventById.get(m.eventId) : undefined;
       const consEmail = userEmail.get(String(r.assigned_user_id || ''));
@@ -187,16 +194,16 @@ export async function loadMeetings(_viewer: ReviewViewer, from: string, to: stri
         consultant: userName.get(String(r.assigned_user_id || '')) || '(unassigned)',
         ghlStatus: GHL_STATUS[status] || status,
         title: String(r.title || ''),
-        outcome: dbOutcome || schedOutcome || ghlOutcome,
+        outcome,
         outcomeSource,
-        invalidReason: dbOutcome ? (r.invalid_reason as string | null) : null,
+        invalidReason: (live ? outcome === DNQ_OUTCOME : !!dbOutcome) ? (r.invalid_reason as string | null) : null,
         note: (r.note as string | null) || null,
         noteReason: (r.note_reason as string | null) || null,
         noteNextAction: (r.note_next_action as string | null) || null,
         noteBy: (r.note_by as string | null) || null,
         noteAt: r.note_at ? iso(r.note_at) : null,
-        confirmed: !!r.confirmed,
-        confirmedBy: (r.confirmed_by as string | null) || null,
+        confirmed: /^CONFIRMED\b/i.test(String(r.title || '')),
+        confirmedBy: /^CONFIRMED\b/i.test(String(r.title || '')) ? (r.confirmed_by as string | null) || null : null,
         noteGhlId: (r.note_ghl_id as string | null) || null,
         noteGhlError: (r.note_ghl_error as string | null) || null,
         tlc: !!r.tlc,

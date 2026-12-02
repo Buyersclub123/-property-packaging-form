@@ -109,7 +109,7 @@ export function tally(list: ReviewMeeting[], key: (m: ReviewMeeting) => string, 
       x.booked++;
       if (isSat(m)) x.sat++;
       if (isDnq(m)) x.dnq++;
-      if (m.outcome === 'No show') x.noShow++;
+      if (m.outcome === 'No show' || m.outcome === 'Not sat') x.noShow++;
     }
     by.set(k, r);
   }
@@ -137,7 +137,7 @@ function bump(x: Row, m: ReviewMeeting) {
   x.booked++;
   if (isSat(m)) x.sat++;
   if (isDnq(m)) x.dnq++;
-  if (m.outcome === 'No show') x.noShow++;
+  if (m.outcome === 'No show' || m.outcome === 'Not sat') x.noShow++;
 }
 
 export function typeTally(list: ReviewMeeting[], key: (m: ReviewMeeting) => string): { by: Map<string, TypeRow>; total: TypeRow } {

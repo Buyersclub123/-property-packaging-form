@@ -1,6 +1,6 @@
-// Confirmed tick (JT, 11/11). Ticking a meeting row sets the GHL appointment status = confirmed and rewrites the
-// title to "CONFIRMED " + title (Google's invite subject follows in ~30s). Unticking puts the status back to what it
-// was before the tick and removes the prefix. Until the switch in Admin > Automated updates is turned on, it only logs
+// Confirmed tick (JT 2/12, items 7 and 8). Ticking a meeting row rewrites the GHL title to "CONFIRMED " + title (Google's
+// invite subject follows in ~30s); unticking removes the prefix. The appointment status is never changed, so the meeting
+// outcome is never overwritten. The tool reads the tick from the GHL title (load.ts). Until the switch in Admin > Automated updates is turned on, it only logs
 // what it would change (dry run). Every run is logged in review_outcome_log (action confirm_ghl) with before / after / read back.
 import { getDb } from '@/lib/db';
 import { ghlFetch } from '@/lib/ghlFetch';
@@ -66,9 +66,7 @@ export async function runConfirm(by: string, appointmentId: string, on: boolean)
   }
   const status0 = before.appointmentStatus || '';
   const title0 = before.title || '';
-  const prevRow = await sql`SELECT confirm_prev_status FROM review_outcomes WHERE appointment_id = ${appointmentId}`;
-  const prev = (prevRow[0]?.confirm_prev_status as string | null) || null;
-  const status1 = on ? 'confirmed' : status0 === 'confirmed' && prev ? prev : status0;
+  const status1 = status0;
   const title1 = on ? (/^CONFIRMED\b/i.test(title0) ? title0 : PREFIX + title0) : stripConfirmed(title0);
   const changed = status1 !== status0 || title1 !== title0;
 
@@ -83,7 +81,7 @@ export async function runConfirm(by: string, appointmentId: string, on: boolean)
       method: 'PUT',
       headers: headers(),
       // toNotify: false - don't fire GHL's appointment automations (see ghlSetStatus).
-      body: JSON.stringify({ appointmentStatus: status1, title: title1, toNotify: false }),
+      body: JSON.stringify({ title: title1, toNotify: false }),
       signal: AbortSignal.timeout(30_000),
     }, 'review-confirm');
     if (!res.ok) {
@@ -97,8 +95,6 @@ export async function runConfirm(by: string, appointmentId: string, on: boolean)
       steps.push({ field: 'appointmentStatus', before: status0, after: status1, readBack: bs, result: bs === status1 ? 'applied' : 'read back does not match' });
       steps.push({ field: 'title', before: title0, after: title1, readBack: bt, result: bt === title1 ? 'applied' : 'read back does not match' });
       if (back) await sql`UPDATE review_meetings SET ghl_status = ${bs}, title = ${bt} WHERE appointment_id = ${appointmentId}`;
-      if (on && !prev && status0 !== 'confirmed') await sql`UPDATE review_outcomes SET confirm_prev_status = ${status0} WHERE appointment_id = ${appointmentId}`;
-      if (!on) await sql`UPDATE review_outcomes SET confirm_prev_status = NULL WHERE appointment_id = ${appointmentId}`;
     }
   }
   await logReview(by, appointmentId, 'confirm_ghl', { on, dryRun, steps });

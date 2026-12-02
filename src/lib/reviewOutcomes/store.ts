@@ -1,6 +1,6 @@
 import { getDb } from '@/lib/db';
 import { ensureTileAccessTables, logChange } from '@/lib/tileAccess';
-import { DEFAULT_SETTINGS, DEFAULT_STATS_EMAIL, RECORDERS_GROUP, RETIRED_OUTCOME, type ReviewSettings, type StatsEmailSettings, type StatTarget } from './types';
+import { DEFAULT_SETTINGS, DEFAULT_STATS_EMAIL, NOT_SAT, RECORDERS_GROUP, RETIRED_OUTCOME, type ReviewSettings, type StatsEmailSettings, type StatTarget } from './types';
 
 // App-DB tables for the Portfolio Review outcomes tool (item 14). GHL / Google data is cached here read-only;
 // outcomes and property checks are the only things users write. Nothing is written to GHL, Calendar or the sheet.
@@ -139,6 +139,7 @@ async function create(): Promise<void> {
   await sql`ALTER TABLE review_meetings ADD COLUMN IF NOT EXISTS meeting_source TEXT, ADD COLUMN IF NOT EXISTS meeting_source_level TEXT, ADD COLUMN IF NOT EXISTS meeting_source_detail TEXT, ADD COLUMN IF NOT EXISTS meeting_source_at TIMESTAMPTZ`;
   // Cancelled Google invites are kept (still the meeting's calendar event, JT 9/11) and flagged.
   await sql`ALTER TABLE review_gcal_events ADD COLUMN IF NOT EXISTS cancelled BOOLEAN NOT NULL DEFAULT FALSE`;
+  await sql`ALTER TABLE review_outcomes ADD COLUMN IF NOT EXISTS outcome_prev_status TEXT`;
   // Row Confirm toggle and the row Note's reason / next action (tool DB only; GHL write-back is demo text for now).
   await sql`ALTER TABLE review_outcomes ADD COLUMN IF NOT EXISTS confirmed BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN IF NOT EXISTS confirmed_by TEXT,
     ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS note_reason TEXT, ADD COLUMN IF NOT EXISTS note_next_action TEXT,
@@ -202,7 +203,7 @@ export async function loadSettings(): Promise<ReviewSettings> {
   const rows = await getDb()`SELECT key, value FROM review_settings WHERE key IN ('outcomes', 'invalid_reasons', 'call_centre', 'targets', 'sales_aliases', 'write_target', 'ghl_only_from')`;
   const get = (k: string) => rows.find((r) => r.key === k)?.value as string[] | undefined;
   return {
-    outcomes: (get('outcomes') ?? DEFAULT_SETTINGS.outcomes).filter((o) => o !== RETIRED_OUTCOME),
+    outcomes: (get('outcomes') ?? DEFAULT_SETTINGS.outcomes).filter((o) => o !== RETIRED_OUTCOME && o !== NOT_SAT),
     invalidReasons: get('invalid_reasons') ?? DEFAULT_SETTINGS.invalidReasons,
     callCentre: get('call_centre') ?? DEFAULT_SETTINGS.callCentre,
     targets: (rows.find((r) => r.key === 'targets')?.value as Record<string, StatTarget> | undefined) ?? DEFAULT_SETTINGS.targets,

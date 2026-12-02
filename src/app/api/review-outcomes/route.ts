@@ -4,10 +4,11 @@ import { reviewAccess } from '@/lib/reviewOutcomes/access';
 import { loadMeetings } from '@/lib/reviewOutcomes/load';
 import { markCcPaysDirty } from '@/lib/reviewOutcomes/ccPays';
 import { meetingOwner, saveOutcome } from '@/lib/reviewOutcomes/record';
+import { postOutcomeChangeNote } from '@/lib/reviewOutcomes/contactNote';
 import { lastSync, loadSettings, logReview } from '@/lib/reviewOutcomes/store';
-import { GHL_STATUS_FOR, ghlSetStatus } from '@/lib/reviewOutcomes/sync';
+import { GHL_STATUS_FOR, ghlGetStatus, ghlSetStatus } from '@/lib/reviewOutcomes/sync';
 import { gcalCalendars, syncRange } from '@/lib/reviewOutcomes/sync';
-import { isYmd, sydYmd, type ReviewData } from '@/lib/reviewOutcomes/types';
+import { isYmd, normOutcome, sydYmd, type ReviewData } from '@/lib/reviewOutcomes/types';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -64,21 +65,30 @@ export async function POST(request: NextRequest) {
     if (outcome !== null && !settings.outcomes.includes(outcome)) return json({ error: `Unknown outcome "${outcome}".` }, 400);
     const reason = outcome && /^invalid/i.test(outcome) ? b.invalidReason ?? null : null;
     if (reason !== null && !settings.invalidReasons.includes(reason)) return json({ error: `Unknown reason "${reason}".` }, 400);
-    // Clear (JT 27/11: GHL is the single source of truth): the GHL status this tool set goes back to Confirmed (ticked) or
-    // New. A status changed directly in GHL since (no longer the cleared outcome's status) is left alone.
+    // Saving an outcome records the GHL status the meeting had just before (New or Confirmed) in outcome_prev_status.
+    // Clear outcome (JT 2/12) removes only the outcome: GHL goes back to that status, except New, which becomes Confirmed (New cancels the Google invite; tested 2/12), if GHL still shows the cleared outcome.
+    // The title (CONFIRMED prefix) is never touched. No recorded status (saved before 2/12) = GHL is left as it is.
+    const sql = getDb();
+    const [prev] = await sql`SELECT o.outcome, o.outcome_prev_status, m.ghl_status FROM review_meetings m
+      LEFT JOIN review_outcomes o ON o.appointment_id = m.appointment_id WHERE m.appointment_id = ${b.appointmentId}`;
+    const ghlOn = settings.writeTarget === 'db+ghl';
+    const ghlNow = ghlOn ? (await ghlGetStatus(b.appointmentId).catch(() => null)) ?? prev?.ghl_status ?? null : null;
     let status = outcome ? GHL_STATUS_FOR[outcome] : undefined;
+    let prevStatus: string | null = prev?.outcome_prev_status ?? null;
     if (!outcome) {
-      const [prev] = await getDb()`SELECT o.outcome, o.confirmed, m.ghl_status FROM review_meetings m
-        LEFT JOIN review_outcomes o ON o.appointment_id = m.appointment_id WHERE m.appointment_id = ${b.appointmentId}`;
-      if (prev?.outcome && GHL_STATUS_FOR[String(prev.outcome)] === prev.ghl_status) status = prev.confirmed ? 'confirmed' : 'new';
-    }
+      if (prevStatus && prev?.outcome && GHL_STATUS_FOR[String(prev.outcome)] === ghlNow) status = prevStatus === 'new' ? 'confirmed' : prevStatus;
+      prevStatus = null;
+    } else if (status && !prevStatus && (ghlNow === 'new' || ghlNow === 'confirmed')) prevStatus = ghlNow;
     await saveOutcome(access.viewer.email, b.appointmentId, outcome, reason);
+    if ((prev?.outcome ? normOutcome(String(prev.outcome)) : null) !== outcome) {
+      await postOutcomeChangeNote(access.viewer.email, b.appointmentId, outcome).catch((e) => console.error('[review-outcomes] outcome note failed:', e));
+    }
     // CC PAYS: flag the AUTOMATED tabs covering this meeting; the page then calls /cc-pays/refresh (cron is the back-up).
     await markCcPaysDirty(b.appointmentId).catch((e) => console.error('[review-outcomes] cc pays flag failed:', e));
     // Phase 2: a deliberate save in the tool always writes the mapped status to GHL (correcting it if set wrong there).
     // The DB save stands even if GHL fails. DNQ reasons stay DB-only.
     let ghl: string | null = null;
-    if (settings.writeTarget === 'db+ghl' && status) {
+    if (ghlOn && status) {
       try {
         await ghlSetStatus(b.appointmentId, status);
         ghl = `GHL set to ${status}`;
@@ -87,6 +97,9 @@ export async function POST(request: NextRequest) {
         await logReview(access.viewer.email, b.appointmentId, 'ghl_status_failed', { status, error: (e as Error).message });
         return json({ ok: true, ghlError: `Saved, but GHL wasn't updated: ${(e as Error).message}` });
       }
+    }
+    if (prevStatus !== (prev?.outcome_prev_status ?? null)) {
+      await sql`UPDATE review_outcomes SET outcome_prev_status = ${prevStatus} WHERE appointment_id = ${b.appointmentId}`;
     }
     return json({ ok: true, ghl });
   } catch (e) {

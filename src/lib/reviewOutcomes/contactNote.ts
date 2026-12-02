@@ -3,7 +3,7 @@
 import { getDb } from '@/lib/db';
 import { ghlFetch } from '@/lib/ghlFetch';
 import { logReview } from './store';
-import { sydYmd } from './types';
+import { outcomeLabel, sydYmd } from './types';
 
 const BASE = process.env.GHL_BASE_URL || 'https://services.leadconnectorhq.com';
 const headers = () => ({
@@ -44,4 +44,24 @@ export async function postContactNote(by: string, appointmentId: string, note: s
   await getDb()`UPDATE review_outcomes SET note_ghl_id = ${error ? (r.note_ghl_id as string | null) : noteId}, note_ghl_error = ${error} WHERE appointment_id = ${appointmentId}`;
   await logReview(by, appointmentId, 'contact_note', { contactId: r.contact_id, prefix, posted: !error, noteId, error });
   return { posted: !error, noteId: error ? null : noteId, error };
+}
+
+// Outcome changed after a note was posted (JT 2/12, item 17): the posted note is never edited, it records the outcome when
+// it was written. A new GHL note says what the outcome changed to.
+export async function postOutcomeChangeNote(by: string, appointmentId: string, outcome: string | null): Promise<void> {
+  const [r] = await getDb()`SELECT m.contact_id, o.note_ghl_id FROM review_meetings m
+    LEFT JOIN review_outcomes o ON o.appointment_id = m.appointment_id WHERE m.appointment_id = ${appointmentId}`;
+  if (!r?.contact_id || !r.note_ghl_id) return;
+  const body = `Outcome of the meeting changed to ${outcome ? outcomeLabel(outcome) : 'No outcome'}`;
+  let error: string | null = null;
+  let noteId: string | null = null;
+  try {
+    const res = await ghlFetch(`${BASE}/contacts/${r.contact_id}/notes`, { method: 'POST', headers: headers(), body: JSON.stringify({ body }), cache: 'no-store', signal: AbortSignal.timeout(30_000) }, 'review-contact-note');
+    const j = (await res.json().catch(() => ({}))) as { note?: { id?: string }; id?: string; message?: string };
+    if (res.ok) noteId = j.note?.id || j.id || null;
+    else error = `GHL ${res.status}: ${j.message || res.statusText}`;
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  await logReview(by, appointmentId, 'contact_note_outcome', { contactId: r.contact_id, body, posted: !error, noteId, error });
 }

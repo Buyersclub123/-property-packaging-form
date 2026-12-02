@@ -1,14 +1,14 @@
 import { google } from 'googleapis';
 import { getDb } from '@/lib/db';
 import { ghlFetch } from '@/lib/ghlFetch';
-import { ensureReviewTables, loadSettings, logReview } from './store';
-import { stripConfirmed } from './confirm';
+import { ensureReviewTables, logReview } from './store';
 import { MIN_YMD, utcCover, type GcalCalendarCheck } from './types';
 import { meetingSourceOf, type Attribution } from './meetingSource';
+import { runConfirm } from './confirm';
 
 // Read-only refresh of the review-outcomes cache: GHL calendar events + contacts (GET only) and Google Calendar
 // 'Portfolio Review' events read as info@ (calendar.readonly) from info@'s calendar list plus the calendars of the GHL users
-// assigned to the appointments in range. Nothing is written to Google. The one GHL write: an appointment moved in GHL (another day or time) is set back to New, unconfirmed (JT 27/11).
+// assigned to the appointments in range. Nothing is written to Google. The one GHL write: a meeting moved in GHL has "CONFIRMED " taken off its title (status untouched, JT 2/12).
 
 export const REVIEW_CALENDARS = [
   { id: 'ziiNfM0fl5q8iWL5MDtF', name: 'Portfolio Review Meeting' },
@@ -43,9 +43,9 @@ async function ghlGet<T>(path: string, version: string): Promise<{ status: numbe
   return { status: res.status, body: (await res.json()) as T };
 }
 
-/** Tool outcome -> GHL appointment status. JT: Not sat = No show. */
+/** Tool outcome -> GHL appointment status. JT: Not sat = No show. DNQ = Showed in GHL (JT 2/12: Invalid removes the Google invite). */
 export const GHL_STATUS_FOR: Record<string, string> = {
-  Showed: 'showed', 'No show': 'noshow', 'Not sat': 'noshow', 'Invalid (DNQ)': 'invalid', Cancelled: 'cancelled',
+  Showed: 'showed', 'No show': 'noshow', 'Not sat': 'noshow', 'Invalid (DNQ)': 'showed', Cancelled: 'cancelled',
 };
 
 /** Phase 2 write-back: sets one appointment's status in GHL and mirrors it in review_meetings. */
@@ -65,6 +65,12 @@ export async function ghlSetStatus(appointmentId: string, status: string): Promi
   );
   if (!res.ok) throw new Error(`GHL returned HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (token needs calendars/events write scope)' : ''}`);
   await getDb()`UPDATE review_meetings SET ghl_status = ${status} WHERE appointment_id = ${appointmentId}`;
+}
+
+// Live GHL appointment status (null when it can't be read).
+export async function ghlGetStatus(appointmentId: string): Promise<string | null> {
+  const { body } = await ghlGet<{ appointment?: GhlEvent; event?: GhlEvent }>(`/calendars/events/appointments/${appointmentId}`, '2021-04-15');
+  return (body?.appointment || body?.event)?.appointmentStatus ?? null;
 }
 
 export function ghlLocationId(): string {
@@ -172,7 +178,7 @@ async function syncGhl(start: Date, end: Date, syncStart: string): Promise<numbe
   if (movedDay.length) {
     const cleared = await sql`WITH b AS (SELECT appointment_id, outcome, invalid_reason, source, source_ref, recorded_by FROM review_outcomes
         WHERE outcome IS NOT NULL AND appointment_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(movedDay)}::jsonb)))
-      UPDATE review_outcomes o SET outcome = NULL, invalid_reason = NULL, source = 'tool', source_ref = NULL, recorded_by = 'GHL move', recorded_at = NOW(), updated_at = NOW()
+      UPDATE review_outcomes o SET outcome = NULL, invalid_reason = NULL, outcome_prev_status = NULL, source = 'tool', source_ref = NULL, recorded_by = 'GHL move', recorded_at = NOW(), updated_at = NOW()
       FROM b WHERE o.appointment_id = b.appointment_id
       RETURNING b.appointment_id, b.outcome, b.invalid_reason, b.source, b.source_ref, b.recorded_by`;
     for (const c of cleared) {
@@ -181,35 +187,18 @@ async function syncGhl(start: Date, end: Date, syncStart: string): Promise<numbe
         after: { outcome: null, invalidReason: null }, reason: 'Appointment moved in GHL',
       });
     }
-  }
-  // GHL's status was for the old date too (JT 27/11): it goes back to New and Confirmed is undone (tick, status and the
-  // "CONFIRMED " title prefix). New / Cancelled are left alone. Each write is read back and logged.
-  const reset = movedDay.map((id) => byId.get(id)).filter((r): r is Record<string, unknown> => !!r && !r.deleted && !['', 'new', 'cancelled'].includes(String(r.status)));
-  if (reset.length && (await loadSettings()).writeTarget === 'db+ghl') {
-    const { token, base } = ghlEnv();
-    await sql`ALTER TABLE review_outcomes ADD COLUMN IF NOT EXISTS confirm_prev_status TEXT`;
-    for (const r of reset) {
-      const id = String(r.id);
-      const before = { status: String(r.status), title: String(r.title) };
-      const after = { status: 'new', title: stripConfirmed(before.title) };
-      let result = 'applied';
+    // Moved (JT 2/12): the old confirmation was for the old time, so "CONFIRMED " comes off the GHL title. Title only: the
+    // status isn't touched, so the Google invite stays (tested 2/12). Goes through runConfirm (Admin switch, read back, log).
+    for (const id of movedDay) {
+      const r = byId.get(id);
+      if (!r || r.deleted || !/^CONFIRMED\b/i.test(String(r.title || ''))) continue;
       try {
-        const res = await ghlFetch(`${base}/calendars/events/appointments/${id}`, {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${token}`, Version: '2021-04-15', Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ appointmentStatus: after.status, title: after.title, toNotify: false }),
-          signal: AbortSignal.timeout(30_000),
-        }, 'review-outcomes');
-        if (!res.ok) throw new Error(`GHL returned HTTP ${res.status}`);
-        const { body } = await ghlGet<{ appointment?: GhlEvent; event?: GhlEvent }>(`/calendars/events/appointments/${id}`, '2021-04-15');
-        const back = body?.appointment || body?.event;
-        const readBack = { status: back?.appointmentStatus ?? '(could not read)', title: back?.title ?? '(could not read)' };
-        if (readBack.status !== after.status || readBack.title !== after.title) result = 'read back does not match';
-        if (back) { r.status = readBack.status; r.title = readBack.title; }
-        await sql`UPDATE review_outcomes SET confirmed = FALSE, confirmed_by = NULL, confirmed_at = NULL, confirm_prev_status = NULL WHERE appointment_id = ${id}`;
-        await logReview('GHL move', id, 'ghl_move_reset', { before, after, readBack, result, reason: 'Appointment moved in GHL' });
+        const res = await runConfirm('GHL move', id, false);
+        const t = res.steps.find((s) => s.field === 'title');
+        if (t?.result === 'applied') r.title = t.readBack;
+        await sql`UPDATE review_outcomes SET confirmed = FALSE, confirmed_by = NULL, confirmed_at = NULL WHERE appointment_id = ${id}`;
       } catch (e) {
-        await logReview('GHL move', id, 'ghl_move_reset', { before, after, result: `failed: ${(e as Error).message}`, reason: 'Appointment moved in GHL' });
+        await logReview('GHL move', id, 'confirm_ghl', { on: false, reason: 'Appointment moved in GHL', result: `failed: ${(e as Error).message}` });
       }
     }
   }

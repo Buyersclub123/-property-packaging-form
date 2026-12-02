@@ -56,7 +56,7 @@ export default function AutomatedUpdatesPage() {
   }
 
   async function setConfirmApply(on: boolean) {
-    if (on && !confirm('Switch Sales Meeting Outcomes Confirmed tick from dry run to writing the GHL appointment status and CONFIRMED title?')) return;
+    if (on && !confirm('Switch Sales Meeting Outcomes Confirmed tick from dry run to writing the CONFIRMED title prefix in GHL?')) return;
     setSaving(true);
     const res = await fetch('/api/admin/automated-updates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmApply: on }) });
     const json = await res.json();
@@ -171,7 +171,7 @@ export default function AutomatedUpdatesPage() {
           <h2 className="mb-2 mt-8 text-lg font-semibold">Sales Meeting Outcomes Confirmed tick</h2>
           <div className="mb-3 flex items-center gap-3">
             <span className={`rounded px-2 py-0.5 ${data.confirm.apply ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-700'}`}>
-              {data.confirm.apply ? 'Writing GHL status + CONFIRMED title' : 'Dry run (log only): only the tool tick is saved'}
+              {data.confirm.apply ? 'Writing the CONFIRMED title in GHL' : 'Dry run (log only): only the tool tick is saved'}
             </span>
             <button disabled={saving} onClick={() => setConfirmApply(!data.confirm.apply)} className="rounded bg-blue-600 px-3 py-1 text-white hover:bg-blue-500 disabled:opacity-50">
               {data.confirm.apply ? 'Switch to dry run' : 'Switch on writing'}

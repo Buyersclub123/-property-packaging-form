@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     }
     if (typeof b.confirmed === 'boolean') {
       await saveConfirmed(access.viewer.email, b.appointmentId, b.confirmed);
-      // GHL status + CONFIRMED title prefix (dry run until switched on in Admin > Automated updates).
+      // CONFIRMED title prefix only, never the status (dry run until switched on in Admin > Automated updates).
       const confirm = await runConfirm(access.viewer.email, b.appointmentId, b.confirmed);
       return json({ ok: true, confirm });
     }
