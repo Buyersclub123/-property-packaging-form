@@ -1,5 +1,5 @@
 // Comms emails (Luca's "Property Team Email Process"): one fixed layout per email; the team edits
-// recipients, subject, wording and attachments in Admin > Comms Email Templates. Client-safe: no server imports.
+// recipients, subject, wording and attachments in Admin > Exchange & Settlement Email Templates. Client-safe: no server imports.
 
 export type CommsCode = 'I1' | 'E1.1' | 'E1.2' | 'E2.1' | 'E2.2' | 'E3.1' | 'E3.2' | 'F1' | 'F2' | 'U1';
 

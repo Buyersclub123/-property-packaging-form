@@ -1,6 +1,6 @@
 'use client';
 
-// Admin > Comms Email Templates: the team edits each comms email's recipients, subject, wording and stored
+// Admin > Exchange & Settlement Email Templates: the team edits each comms email's recipients, subject, wording and stored
 // attachments. The layout is fixed (CommsEmailTemplate); every saved change goes in the change log.
 
 import React, { useEffect, useState } from 'react';
@@ -121,7 +121,7 @@ export default function CommsTemplatesAdmin() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gray-100">
         <form className="w-full max-w-sm rounded bg-white p-8 shadow" onSubmit={(e) => { e.preventDefault(); const v = validateUserEmail(emailInput); if (v.isValid && v.email) { saveUserEmail(v.email); setAuthEmail(v.email); } else alert(v.error || 'Invalid email'); }}>
-          <h2 className="mb-2 text-lg font-bold">Comms Email Templates</h2>
+          <h2 className="mb-2 text-lg font-bold">Exchange & Settlement Email Templates</h2>
           <input className={`${inputCls} mb-3 text-sm`} type="email" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} placeholder="your.name@buyersclub.com.au" />
           <button className="w-full rounded bg-[#FBD721] py-2 text-sm font-bold" type="submit">Continue</button>
         </form>
@@ -133,7 +133,7 @@ export default function CommsTemplatesAdmin() {
   return (
     <div className="min-h-screen bg-gray-100 text-gray-900" style={{ fontFamily: 'Calibri, Segoe UI, Arial, sans-serif' }}>
       <div className="flex items-center gap-4 bg-[#2A2A2A] px-4 py-2.5 text-white">
-        <span className="text-base font-bold">Comms Email Templates</span>
+        <span className="text-base font-bold">Exchange & Settlement Email Templates</span>
         <select className="rounded px-2 py-1 text-xs text-gray-900" value={code} onChange={(e) => setCode(e.target.value as CommsCode)}>
           {codes.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
         </select>

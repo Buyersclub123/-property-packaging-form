@@ -81,7 +81,7 @@ export const teams: TeamTile[] = [
             newTab: true,
           },
           {
-            name: 'Comms Email Templates',
+            name: 'Exchange & Settlement Email Templates',
             description: 'Recipients, wording and attachments for the exchange and settlement emails',
             href: '/admin/comms-templates',
             newTab: true,
