@@ -81,6 +81,12 @@ export const teams: TeamTile[] = [
             newTab: true,
           },
           {
+            name: 'Comms Email Templates',
+            description: 'Recipients, wording and attachments for the exchange and settlement emails',
+            href: '/admin/comms-templates',
+            newTab: true,
+          },
+          {
             name: 'Market Performance',
             description: 'Market performance data and charts',
             href: '/admin/market-performance',
