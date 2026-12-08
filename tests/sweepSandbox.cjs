@@ -165,7 +165,8 @@ function createSandbox(boundary = {}) {
     '@/lib/db': { getDb: () => boundary.sql || sql },
     '@/lib/ghlFetch': { ghlFetch: boundary.fetch || fetchFake },
     '@/app/api/contract-team-reporting/alerts': { sendCtrAlert: async a => s.alerts.push(a) },
-    '@/lib/redis': { getRedisClient: async () => ({ rPush: async () => 1, zAdd: async () => 1, get: async key => s.redis.get(key) ?? null, set: async (key, value) => s.redis.set(key, value) }) },
+    '@/lib/redis': { getRedisClient: async () => ({ rPush: async () => 1, zAdd: async () => 1, get: async key => s.redis.get(key) ?? null, set: async (key, value) => s.redis.set(key, value), del: async key => Number(s.redis.delete(key)) }) },
+    zlib: require('node:zlib'),
     '@/lib/dealSheetCache': { updateCachedRecord: async () => {} },
     '@/lib/tileAccess': { emailFromHeaders: () => 'release-test@example.invalid' },
     '@/lib/ghlMonitorStore': { isCronAuthorised: () => true },
@@ -187,7 +188,7 @@ function createSandbox(boundary = {}) {
       if (mocks[alias]) return mocks[alias];
       return load(fs.existsSync(resolved) && fs.statSync(resolved).isFile() ? resolved : resolved + '.ts');
     };
-    const context = vm.createContext({ module: mod, exports: mod.exports, require: req, console, URL, URLSearchParams, Response, Request, Headers, AbortSignal, AbortController,
+    const context = vm.createContext({ module: mod, exports: mod.exports, require: req, console, URL, URLSearchParams, Response, Request, Headers, AbortSignal, AbortController, Buffer,
       process: { env: boundary.env || { GHL_BASE_URL: 'https://ghl.test', GHL_BEARER_TOKEN: 'test-only', GHL_LOCATION_ID: 'test-location' } },
       fetch: boundary.fetch || fetchFake, setTimeout: fn => setTimeout(fn, 0), clearTimeout });
     new vm.Script(code, { filename: absolute }).runInContext(context);

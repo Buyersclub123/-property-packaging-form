@@ -37,13 +37,15 @@ export default function JourneyPage() {
     setError('');
     // Sales loaded independently in the original page. Handle its rejection
     // immediately while the property reads run, then surface it below.
-    const salesRead = getJson<Sales>('/api/journey/sales').then(
+    // Normal open reads the shared copies (CTRT report up to 60 s old, sales up to 15 min, "As at" shown); Refresh loads live.
+    const fresh = force ? '?fresh=1' : '';
+    const salesRead = getJson<Sales>(`/api/journey/sales${fresh}`).then(
       result => ({ result, error: null }),
       error => ({ result: null, error }),
     );
     try {
       const [r, c] = await Promise.all([
-        getJson<Record<string, string>[]>('/api/contract-team-reporting'),
+        getJson<Record<string, string>[]>(`/api/contract-team-reporting${fresh}`),
         getJson<Recon>('/api/journey/reconcile'),
       ]);
       if (id !== requestId.current) return;

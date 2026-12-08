@@ -86,17 +86,59 @@ test('Closed records require an explicit report status filter; visible reports a
   assert(retirementReason({id:'builtin-huntly'}));
 });
 
-test('Every report read is fresh and errors never serve the previous response', async () => {
+test('Report reads share one 60-second build; fresh=1 rebuilds; errors never serve the previous response', async () => {
   const h = createSandbox();
   const api = h.load('src/app/api/contract-team-reporting/route.ts');
-  assert.equal((await api.GET()).status, 200);
+  const get = (q = '') => api.GET(new Request(`http://test/api${q}`));
+  const first = await get();
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('X-Served-From'), 'live');
+  const searches = h.state.searchRequests.length;
   h.state.opps[0].name = 'Current name';
-  assert.equal((await (await api.GET()).json())[0].name, 'Current name');
+  const shared = await get();
+  assert.equal(shared.headers.get('X-Served-From'), 'shared');
+  assert.equal(shared.headers.get('X-Fetched-At'), first.headers.get('X-Fetched-At'));
+  assert.equal(h.state.searchRequests.length, searches, 'shared read made no GHL requests');
+  const fresh = await get('?fresh=1');
+  assert.equal(fresh.headers.get('X-Served-From'), 'live');
+  assert.equal((await fresh.json())[0].name, 'Current name');
+  assert.equal((await (await get()).json())[0].name, 'Current name', 'fresh build replaced the shared copy');
+  // Copy expired + GHL failing: error, never the previous copy.
+  h.state.redis.clear();
   h.state.failSchema = true;
-  const failed = await api.GET();
+  const failed = await get();
   assert.equal(failed.status, 500);
   assert.equal(Array.isArray(await failed.json()), false);
+  // Off switch: every read is live.
+  h.state.failSchema = false;
+  h.state.redis.set('shared-copy:off', '1');
+  h.state.opps[0].name = 'Live again';
+  assert.equal((await (await get()).json())[0].name, 'Live again');
+  assert.equal((await get()).headers.get('X-Served-From'), 'live');
   assert.equal(h.state.writes.length, 0);
+});
+
+test('A build that started before a newer stored build does not replace it', async () => {
+  const h = createSandbox();
+  const { sharedCopy } = h.load('src/lib/sharedCopy.ts');
+  let release = () => {};
+  const slow = sharedCopy({ key: 't', ttlSec: 60, fresh: true, build: () => new Promise((r) => { release = () => r('old'); }) });
+  await new Promise((r) => setTimeout(r, 5));
+  await sharedCopy({ key: 't', ttlSec: 60, fresh: true, build: async () => 'new' });
+  release();
+  assert.equal((await slow).data, 'old');
+  assert.equal((await sharedCopy({ key: 't', ttlSec: 60, build: async () => 'rebuilt' })).data, 'new');
+});
+
+test('Opp\' edits are logged with the value shown, the new value and the report name', async () => {
+  const h = createSandbox();
+  const route = h.load('src/app/api/contract-team-reporting/update/route.ts');
+  const result = await route.PUT(request({ opportunityId: 'testopp', propertyRecordId: 'testrecord', viewName: 'Test view',
+    changes: { financeStatus: 'Valuation ordered' }, before: { financeStatus: 'Pending finance' } }));
+  assert.equal(result.status, 200);
+  const logged = h.state.queries.filter((q: any) => q.q.startsWith('INSERT INTO ctr_edit_log'));
+  assert.equal(logged.length, 1);
+  assert.deepEqual(logged[0].values, ['release-test@example.invalid', 'testopp', 'testrecord', 'financeStatus', 'Pending finance', 'Valuation ordered', 'opportunity', 'Test view']);
 });
 
 test('Multiple Property Records remain explicit and no scalar record is chosen for editing', async () => {
@@ -113,6 +155,8 @@ test('Multiple Property Records remain explicit and no scalar record is chosen f
   assert.equal(row.co_record_id, '');
   assert.equal(row.co_status, '');
   assert.equal(JSON.parse(row.linkedPropertyRecords).length, 2);
+  // Only the fields Pipeline Journey reads are sent, not whole Property Records.
+  assert.deepEqual(JSON.parse(row.linkedPropertyRecords)[1], { record_id: 'seller-record', property_address: 'Lot 999, Quick Test St Testville QLD 4000', status: '08_resold' });
   const { applyViewFilters } = h.load('src/lib/ctrViewFilters.ts');
   const filter = (field: string, value: string) => ({ field, operator: 'equals', value });
   // Filters retain their original row-based meaning; linked records do not
@@ -149,7 +193,8 @@ test('Live Sales batches duplicate searches while retaining name, age and email-
       return Response.json({ total: matches.length, contacts: matches.slice((q.page - 1) * q.pageLimit, q.page * q.pageLimit) });
     },
   });
-  const response = await h.load('src/app/api/journey/sales/route.ts').GET();
+  const sales = h.load('src/app/api/journey/sales/route.ts');
+  const response = await sales.GET(new Request('http://test/api'));
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.contacts.length, 210);
@@ -157,6 +202,14 @@ test('Live Sales batches duplicate searches while retaining name, age and email-
   assert.equal(data.duplicates.some((d:any) => d.id === 'new-1'), false);
   assert.equal(data.duplicates.find((d:any) => d.id === 'new-3').why, 'name + email');
   assert(reads < 20, `Expected batched reads, got ${reads}`);
+  // Next person within 15 minutes gets the shared copy with no GHL reads; Refresh (fresh=1) reads live.
+  const readsAfterBuild = reads;
+  const again = await sales.GET(new Request('http://test/api'));
+  assert.equal(again.headers.get('X-Served-From'), 'shared');
+  assert.equal((await again.json()).asAt, data.asAt);
+  assert.equal(reads, readsAfterBuild);
+  assert.equal((await sales.GET(new Request('http://test/api?fresh=1'))).headers.get('X-Served-From'), 'live');
+  assert(reads > readsAfterBuild);
 });
 
 for (const [label, props, action] of [

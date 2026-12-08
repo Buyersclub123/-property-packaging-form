@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ghlFetch } from '@/lib/ghlFetch';
+import { sharedCopy } from '@/lib/sharedCopy';
 import { ghlUsers } from '@/lib/reviewOutcomes/sync';
 import { loadJourneySalesLive } from '@/lib/journeyLiveSales';
 import { meetingSourceOf, meetingSourceTitle, type Attribution } from '@/lib/reviewOutcomes/meetingSource';
@@ -109,12 +110,14 @@ async function build() {
   };
 }
 
-// Every request reloads the source data; no snapshot or last-good response.
-export async function GET() {
+// One shared copy for everyone, at most 15 minutes old (asAt shown on the page); ?fresh=1 (Refresh) rebuilds live.
+// No last-good copy: an expired copy is rebuilt live and a failed build is an error.
+export async function GET(request: Request) {
   try {
     if (!GHL_API_TOKEN || !GHL_LOCATION_ID) throw new Error('Missing GHL configuration');
-    const data = await build();
-    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
+    const fresh = new URL(request.url).searchParams.get('fresh') === '1';
+    const { data, fetchedAt, served } = await sharedCopy({ key: 'journey:sales:v10', ttlSec: 15 * 60, fresh, build, waitMs: 120000, lockSec: 300 });
+    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store', 'X-Fetched-At': String(fetchedAt), 'X-Served-From': served } });
   } catch (error) {
     console.error('JOURNEY SALES FAILED:', error);
     return NextResponse.json({ error: `Journey sales tiles failed: ${error instanceof Error ? error.message : String(error)}` }, { status: 500 });

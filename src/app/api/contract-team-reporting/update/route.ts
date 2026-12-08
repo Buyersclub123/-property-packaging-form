@@ -53,6 +53,8 @@ export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
     const { opportunityId, changes, assignedTo, propertyRecordId } = body;
+    const viewName = typeof body.viewName === 'string' ? body.viewName.slice(0, 200) : null;
+    const shownBefore = body.before && typeof body.before === 'object' ? (body.before as Record<string, unknown>) : null;
 
     if (!opportunityId) {
       return NextResponse.json({ error: 'opportunityId is required' }, { status: 400 });
@@ -193,6 +195,15 @@ export async function PUT(request: NextRequest) {
         });
         return NextResponse.json({ error: `GHL API error (opportunity): ${res.status}` }, { status: res.status });
       }
+      const oppWritten: Record<string, unknown> = {};
+      for (const [rawKey, value] of Object.entries(changes || {})) {
+        const key = rawKey === 'financeFormalApproval' ? 'financeApprovalReceived' : rawKey;
+        if (rawKey === SETTLEMENT_CONFIRMED_KEY || (!rawKey.startsWith(CO_PREFIX) && !READ_ONLY_FIELDS.has(key) && FRIENDLY_TO_FIELD_ID[key])) {
+          oppWritten[rawKey] = value;
+        }
+      }
+      if (assignedTo !== undefined) oppWritten.assignedTo = assignedTo || '';
+      await logEdits(emailFromHeaders(request.headers), opportunityId, propertyRecordId || '', shownBefore, oppWritten, 'opportunity', viewName);
     }
 
     // 2. Update the linked Property Review custom object record
@@ -221,7 +232,7 @@ export async function PUT(request: NextRequest) {
         });
         return NextResponse.json({ error: `GHL API error (property record): ${res.status}` }, { status: res.status });
       }
-      await logEdits(emailFromHeaders(request.headers), opportunityId, propertyRecordId, before, propertyProps);
+      await logEdits(emailFromHeaders(request.headers), opportunityId, propertyRecordId, before, propertyProps, 'property', viewName);
     }
 
     // 3. Settlement confirmed ticked, or Construction stage set to handover -> the Settled rule in ctrSettled (dry run until switched on).
@@ -257,18 +268,21 @@ async function readRecordProps(url: string): Promise<Record<string, unknown> | n
   }
 }
 
-// Every Property Record field written by a CTRT edit, old -> new, in ctr_edit_log.
+// Every field written by a CTRT edit, old -> new, in ctr_edit_log. object = 'property' (Prop' Recd', old value read
+// from GHL) or 'opportunity' (Opp', old value = what the page showed when the user saved). view_name = the user's report.
 async function logEdits(
   email: string | null, opportunityId: string, recordId: string,
   before: Record<string, unknown> | null, written: Record<string, unknown>,
+  object: 'property' | 'opportunity', viewName: string | null,
 ): Promise<void> {
   try {
     const sql = getDb();
     await sql`CREATE TABLE IF NOT EXISTS ctr_edit_log (id serial PRIMARY KEY, at timestamptz NOT NULL DEFAULT now(), user_email text, opportunity_id text NOT NULL, record_id text NOT NULL, field text NOT NULL, old_value text, new_value text)`;
+    await sql`ALTER TABLE ctr_edit_log ADD COLUMN IF NOT EXISTS object text, ADD COLUMN IF NOT EXISTS view_name text`;
     for (const [field, value] of Object.entries(written)) {
-      const oldValue = before ? asText(before[field]) : '(unknown)';
-      await sql`INSERT INTO ctr_edit_log (user_email, opportunity_id, record_id, field, old_value, new_value)
-        VALUES (${email}, ${opportunityId}, ${recordId}, ${field}, ${oldValue}, ${asText(value)})`;
+      const oldValue = before && field in before ? asText(before[field]) : '(unknown)';
+      await sql`INSERT INTO ctr_edit_log (user_email, opportunity_id, record_id, field, old_value, new_value, object, view_name)
+        VALUES (${email}, ${opportunityId}, ${recordId}, ${field}, ${oldValue}, ${asText(value)}, ${object}, ${viewName})`;
     }
   } catch (e) {
     console.error('CTR edit log failed:', e);

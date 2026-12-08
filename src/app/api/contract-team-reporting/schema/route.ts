@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { ghlFetch } from '@/lib/ghlFetch';
 import nodemailer from 'nodemailer';
 import { getRedisClient } from '@/lib/redis';
+import { sharedCopy } from '@/lib/sharedCopy';
 import { FIELD_MAP, PROPERTY_FIELD_MAP, OPP_DYNAMIC_PREFIX } from '../fields';
 import { sendCtrAlert, CTR_ALERT_RECIPIENTS } from '../alerts';
 
@@ -42,7 +43,7 @@ interface SchemaPayload {
 async function fetchUsers(): Promise<Record<string, string>> {
   const res = await ghlFetch(`${GHL_BASE_URL}/users/?locationId=${GHL_LOCATION_ID}`, {
     headers: { Authorization: `Bearer ${GHL_API_TOKEN}`, Version: GHL_API_VERSION }, cache: 'no-store',
-  });
+  }, 'ctr-schema-users');
   if (!res.ok) throw new Error(`GHL users error: ${res.status}`);
   const data = await res.json();
   if (!Array.isArray(data.users)) throw new Error('GHL returned no user list');
@@ -56,7 +57,8 @@ async function fetchOpportunitySchema(): Promise<SchemaField[]> {
     {
       headers: { Authorization: `Bearer ${GHL_API_TOKEN}`, Version: GHL_API_VERSION },
       cache: 'no-store',
-    }
+    },
+    'ctr-schema-opp-fields'
   );
   if (!res.ok) throw new Error(`GHL opportunity customFields error: ${res.status}`);
   const data = await res.json();
@@ -80,7 +82,8 @@ async function fetchPropertySchema(): Promise<SchemaField[]> {
     {
       headers: { Authorization: `Bearer ${GHL_API_TOKEN}`, Version: GHL_API_VERSION },
       cache: 'no-store',
-    }
+    },
+    'ctr-schema-property-fields'
   );
   if (!res.ok) throw new Error(`GHL object schema error: ${res.status}`);
   const data = await res.json();
@@ -148,13 +151,22 @@ async function alertNewFields(newOpp: SchemaField[], newProp: SchemaField[]): Pr
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const [opportunityFields, propertyFields, users] = await Promise.all([
-      fetchOpportunitySchema(),
-      fetchPropertySchema(),
-      fetchUsers(),
-    ]);
+    const fresh = new URL(request.url).searchParams.get('fresh') === '1';
+    const { data: { opportunityFields, propertyFields, users }, fetchedAt } = await sharedCopy({
+      key: 'ctr:schema:v1',
+      ttlSec: 60,
+      fresh,
+      build: async () => {
+        const [opportunityFields, propertyFields, users] = await Promise.all([
+          fetchOpportunitySchema(),
+          fetchPropertySchema(),
+          fetchUsers(),
+        ]);
+        return { opportunityFields, propertyFields, users };
+      },
+    });
 
     // Baseline: every field ID seen when the feature first ran. Only fields
     // created AFTER the baseline are treated as "new" — otherwise the ~100
@@ -184,7 +196,7 @@ export async function GET() {
 
     const payload: SchemaPayload = {
       users,
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: new Date(fetchedAt).toISOString(),
       opportunityFields,
       propertyFields,
       newOpportunityFields,

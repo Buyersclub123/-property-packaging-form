@@ -822,6 +822,9 @@ export default function ContractTeamReportingPage() {
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set());
   const [editedRows, setEditedRows] = useState<Record<string, Partial<OpportunityRecord>>>({});
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
+  const savingRef = useRef<Set<string>>(new Set());
+  const saveAllRunning = useRef(false);
+  const [saveAllProgress, setSaveAllProgress] = useState<{ done: number; total: number } | null>(null);
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
 
   // User identity (email-based)
@@ -1637,9 +1640,13 @@ export default function ContractTeamReportingPage() {
     if (!isBackground) setLoading(true);
     setRefreshing(true);
     try {
+      // Normal loads read the server's shared copy (at most 60 s old); manual refresh and saves pass fresh=1 to rebuild it live.
+      const query = new URLSearchParams();
+      if (reportAllStatuses) query.set('historical', '1');
+      if (forceFresh) query.set('fresh', '1');
       const [res, schema] = await Promise.all([
-        fetch(`/api/contract-team-reporting${reportAllStatuses ? '?historical=1' : ''}`, { cache: 'no-store' }),
-        fetchSchema(),
+        fetch(`/api/contract-team-reporting${query.size ? `?${query}` : ''}`, { cache: 'no-store' }),
+        fetchSchema(forceFresh),
       ]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const fetchedAtHeader = parseInt(res.headers.get('X-Fetched-At') || '', 10);
@@ -1710,8 +1717,8 @@ export default function ContractTeamReportingPage() {
 
   // Definitions and users are read live with each report load.
   const [schemaInfo, setSchemaInfo] = useState<{ fetchedAt: string; newFieldCount: number } | null>(null);
-  async function fetchSchema(): Promise<LiveSchemaRegistry & { users: Record<string, string> }> {
-      const res = await fetch('/api/contract-team-reporting/schema', { cache: 'no-store' });
+  async function fetchSchema(fresh = false): Promise<LiveSchemaRegistry & { users: Record<string, string> }> {
+      const res = await fetch(`/api/contract-team-reporting/schema${fresh ? '?fresh=1' : ''}`, { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to load live GHL field definitions');
       const data = await res.json();
       const types: Record<string, string> = {};
@@ -1792,11 +1799,14 @@ export default function ContractTeamReportingPage() {
     return Object.entries(edits).some(([k, v]) => v !== original[k as RecordKey]);
   }
 
-  async function saveRow(recordId: string) {
+  // Returns true when GHL accepted the save. reload=false (Save All): the caller reloads once and clears the edits.
+  async function saveRow(recordId: string, reload = true): Promise<boolean> {
+    // Repeated presses while this row is still saving would send the same save again.
+    if (savingRef.current.has(recordId)) return false;
     const edits = editedRows[recordId];
-    if (!edits) return;
+    if (!edits) return false;
     const original = records.find((r) => r.id === recordId);
-    if (!original) return;
+    if (!original) return false;
 
     const changes: Record<string, any> = {};
     // Send every edited field that isn't read-only; the update API maps
@@ -1811,8 +1821,14 @@ export default function ContractTeamReportingPage() {
 
     const assignedTo = edits.assignedTo !== undefined && edits.assignedTo !== original.assignedTo ? edits.assignedTo : undefined;
 
-    if (Object.keys(changes).length === 0 && assignedTo === undefined) return;
+    if (Object.keys(changes).length === 0 && assignedTo === undefined) return false;
 
+    // Values on screen when the user saved, for the Opp' edit log (old -> new).
+    const before: Record<string, unknown> = {};
+    for (const key of Object.keys(changes)) before[key] = original[key] ?? '';
+    if (assignedTo !== undefined) before.assignedTo = original.assignedTo ?? '';
+
+    savingRef.current.add(recordId);
     setSavingIds((prev) => new Set(prev).add(recordId));
     try {
       const res = await fetch('/api/contract-team-reporting/update', {
@@ -1823,36 +1839,63 @@ export default function ContractTeamReportingPage() {
           changes,
           assignedTo,
           propertyRecordId: original['co_record_id'] || undefined,
+          viewName: activeView.name,
+          before,
         }),
       });
       if (!res.ok) {
         const data = await res.json();
         alert(`Save failed: ${data.error || res.status}`);
+        return false;
       } else {
         const data = await res.json();
-        await fetchData(true, true);
-        setEditedRows((prev) => {
-          const next = { ...prev };
-          delete next[recordId];
-          return next;
-        });
+        if (reload) {
+          await fetchData(true, true);
+          setEditedRows((prev) => {
+            const next = { ...prev };
+            delete next[recordId];
+            return next;
+          });
+        }
         // Settlement confirmed ticked: show what the automated update did (or would do in dry run).
         if (data.settled) {
           const steps = (data.settled.steps || []) as { step: string; result: string; before: string; after: string }[];
           alert(`Settlement confirmed saved for ${original.opportunityName || original.name}.${data.settled.dryRun ? '\nDry run: the stage and Property Record were NOT changed (switch in Admin > Automated updates).' : ''}\n\n${steps.map((s) => `${s.step}: ${s.result}\n   ${s.before} -> ${s.after}`).join('\n')}`);
         }
+        return true;
       }
     } catch (err: any) {
       alert(`Save error: ${err.message}`);
+      return false;
     } finally {
+      savingRef.current.delete(recordId);
       setSavingIds((prev) => { const s = new Set(prev); s.delete(recordId); return s; });
     }
   }
 
-  async function saveAllEdits() {
-    const idsToSave = Object.keys(editedRows).filter(hasEdits);
-    for (const id of idsToSave) {
-      await saveRow(id);
+  // Save All: one row at a time (not all at once), then one reload at the end instead of one per row.
+  async function saveSelectedRows() {
+    if (saveAllRunning.current) return;
+    const toSave = Array.from(selectedRowIds).filter((id) => hasEdits(id));
+    if (toSave.length === 0) return;
+    saveAllRunning.current = true;
+    const saved: string[] = [];
+    try {
+      for (let i = 0; i < toSave.length; i++) {
+        setSaveAllProgress({ done: i + 1, total: toSave.length });
+        if (await saveRow(toSave[i], false)) saved.push(toSave[i]);
+      }
+      if (saved.length > 0) {
+        await fetchData(true, true);
+        setEditedRows((prev) => {
+          const next = { ...prev };
+          for (const id of saved) delete next[id];
+          return next;
+        });
+      }
+    } finally {
+      saveAllRunning.current = false;
+      setSaveAllProgress(null);
     }
   }
 
@@ -2418,22 +2461,26 @@ export default function ContractTeamReportingPage() {
               {/* Save (visible when selected row(s) have edits) */}
               {editMode && !multiSelectMode && selectedRowId && hasEdits(selectedRowId) && (
                 <button
-                  onClick={() => saveRow(selectedRowId)}
-                  className="px-2 py-1 rounded text-xs bg-green-600 text-white hover:bg-green-700"
+                  onClick={() => void saveRow(selectedRowId)}
+                  disabled={savingIds.has(selectedRowId)}
+                  className="px-2 py-1 rounded text-xs bg-green-600 text-white hover:bg-green-700 disabled:opacity-60 disabled:cursor-wait"
                 >
-                  Save
+                  {savingIds.has(selectedRowId) ? 'Saving…' : 'Save'}
                 </button>
               )}
-              {editMode && multiSelectMode && Array.from(selectedRowIds).some(id => hasEdits(id)) && (
-                <button
-                  onClick={() => {
-                    const toSave = Array.from(selectedRowIds).filter(id => hasEdits(id));
-                    toSave.forEach(id => saveRow(id));
-                  }}
-                  className="px-2 py-1 rounded text-xs bg-green-600 text-white hover:bg-green-700"
-                >
-                  Save All ({Array.from(selectedRowIds).filter(id => hasEdits(id)).length})
-                </button>
+              {editMode && multiSelectMode && (saveAllProgress || Array.from(selectedRowIds).some(id => hasEdits(id))) && (
+                <>
+                  <button
+                    onClick={() => void saveSelectedRows()}
+                    disabled={!!saveAllProgress}
+                    className="px-2 py-1 rounded text-xs bg-green-600 text-white hover:bg-green-700 disabled:opacity-60 disabled:cursor-wait"
+                    title="Saves the selected rows one at a time, then reloads once"
+                  >
+                    {saveAllProgress
+                      ? `Saving ${saveAllProgress.done} of ${saveAllProgress.total}…`
+                      : `Save All (${Array.from(selectedRowIds).filter(id => hasEdits(id)).length})`}
+                  </button>
+                </>
               )}
             </>
           )}
@@ -3197,6 +3244,12 @@ export default function ContractTeamReportingPage() {
           );
         })()}
       </div>
+
+      {editMode && multiSelectMode && (
+        <div className={`px-4 py-0.5 text-[10px] ${t.headerText} opacity-70 border-b ${t.cellBorder}`}>
+          Tip: save each row as you go. Save All is for the same update across many deals.
+        </div>
+      )}
 
       {/* Table */}
       <div className="flex-1 overflow-auto">
