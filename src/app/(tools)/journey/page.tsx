@@ -15,6 +15,39 @@ async function getJson<T>(url: string): Promise<{ data: T; at: number }> {
   return { data, at };
 }
 
+// Property Team stages where the report's open opportunities differ from GHL's own stage count.
+function stageGaps(records: Record<string, string>[], recon: Recon) {
+  return (recon.pipelines || []).flatMap((p) => p.stages.map((s) => ({
+    name: s.name,
+    ghl: s.total,
+    tool: records.filter((r) => r.pipelineId === p.id && r.status === 'open' && r.pipelineStageId === s.id).length,
+  }))).filter((g) => g.tool !== g.ghl);
+}
+
+// A gap is usually timing (the report copy can be up to 60 s old), so re-read live once and email only
+// a gap that persists (JT 10/12/2026: email, no badge on the tile). liveGaps: already read live (Refresh).
+async function emailPersistingGaps(liveGaps: ReturnType<typeof stageGaps> | null) {
+  try {
+    let gaps = liveGaps;
+    if (!gaps) {
+      const [r, c] = await Promise.all([
+        getJson<Record<string, string>[]>('/api/contract-team-reporting?fresh=1'),
+        getJson<Recon>('/api/journey/reconcile'),
+      ]);
+      gaps = stageGaps(r.data, c.data);
+    }
+    if (gaps.length) {
+      await fetch('/api/journey/mismatch-alert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tiles: gaps }),
+      });
+    }
+  } catch (e) {
+    console.error('Journey count check against GHL:', e);
+  }
+}
+
 // Read-only Pipeline Journey: Claude's Journey Map mock-up rendered on live CTRT data, reconciled to GHL's own stage counts.
 // Each load reads live sources. A failed load clears the previous report.
 export default function JourneyPage() {
@@ -26,6 +59,7 @@ export default function JourneyPage() {
   const pendingRequest = useRef<number | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const pos = useRef<{ tab: string | null; y: number }>({ tab: null, y: 0 });
+  const lastGapCheck = useRef(0);
   useEffect(() => { frame.current?.contentWindow?.postMessage({ journey: 'state', pending: false, refreshing }, '*'); }, [refreshing, html]);
 
   const load = useCallback(async (force = false) => {
@@ -55,6 +89,11 @@ export default function JourneyPage() {
       };
       display(null, true);
       setLoading(false);
+      const gaps = stageGaps(r.data, c.data);
+      if (gaps.length && Date.now() - lastGapCheck.current > 10 * 60_000) {
+        lastGapCheck.current = Date.now();
+        void emailPersistingGaps(force ? gaps : null);
+      }
       const sales = await salesRead;
       if (id !== requestId.current) return;
       if (!sales.result) throw sales.error;

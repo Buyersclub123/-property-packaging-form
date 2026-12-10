@@ -141,6 +141,24 @@ test('Opp\' edits are logged with the value shown, the new value and the report 
   assert.deepEqual(logged[0].values, ['release-test@example.invalid', 'testopp', 'testrecord', 'financeStatus', 'Pending finance', 'Valuation ordered', 'opportunity', 'Test view']);
 });
 
+test('A saved value shows in every report for 2 minutes while GHL search still returns the old value', async () => {
+  const h = createSandbox();
+  const api = h.load('src/app/api/contract-team-reporting/route.ts');
+  const route = h.load('src/app/api/contract-team-reporting/update/route.ts');
+  const get = async (q = '') => (await (await api.GET(new Request(`http://test/api${q}`))).json())[0];
+  assert.equal((await get()).financeStatus, 'Pending finance');
+  h.state.ignoreWrites = true; // GHL accepts the save, but its search still returns the old value
+  const saved = await route.PUT(request({ opportunityId: 'testopp', propertyRecordId: 'testrecord', changes: { financeStatus: 'Valuation ordered' } }));
+  assert.equal(saved.status, 200);
+  assert.equal((await get('?fresh=1')).financeStatus, 'Valuation ordered', 'save rebuild');
+  assert.equal((await get()).financeStatus, 'Valuation ordered', 'shared copy, other tabs');
+  assert.equal((await get('?historical=1')).financeStatus, 'Valuation ordered', 'all statuses');
+  const stored = JSON.parse(h.state.redis.get('ctr:recent-saves'));
+  stored.testopp.at -= 2 * 60 * 1000 + 1;
+  h.state.redis.set('ctr:recent-saves', JSON.stringify(stored));
+  assert.equal((await get('?fresh=1')).financeStatus, 'Pending finance', 'after 2 minutes GHL is shown again');
+});
+
 test('Multiple Property Records remain explicit and no scalar record is chosen for editing', async () => {
   const h = createSandbox();
   const second = structuredClone(h.state.records[0]);

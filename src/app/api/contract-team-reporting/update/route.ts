@@ -5,6 +5,7 @@ import { ghlFetch } from '@/lib/ghlFetch';
 import { getDb } from '@/lib/db';
 import { emailFromHeaders } from '@/lib/tileAccess';
 import { HANDOVER_STAGE, SETTLEMENT_CONFIRMED_FIELD_ID, SETTLEMENT_CONFIRMED_KEY, readOpportunity, runSettled } from '@/lib/ctrSettled';
+import { rememberSave } from '@/lib/ctrRecentSaves';
 
 // Always run at request time, never pre-render at build (data must be live)
 export const dynamic = 'force-dynamic';
@@ -239,6 +240,13 @@ export async function PUT(request: NextRequest) {
     const settled = settledTicked || handoverSet
       ? await runSettled({ email: emailFromHeaders(request.headers), opportunityId, propertyRecordId: propertyRecordId || null, oppBefore, statusInSameSave: 'status' in propertyProps, trigger: settledTicked ? 'tick' : 'handover' })
       : undefined;
+
+    // Shown on every CTRT tab for 2 minutes while GHL's search catches up.
+    const saved: Record<string, string> = {};
+    for (const [key, value] of Object.entries(changes || {})) if (typeof value === 'string') saved[key] = value;
+    if (typeof assignedTo === 'string') saved.assignedTo = assignedTo;
+    Object.assign(saved, settled?.verifiedValues || {});
+    await rememberSave(opportunityId, saved);
 
     return NextResponse.json({ success: true, settled });
   } catch (error) {

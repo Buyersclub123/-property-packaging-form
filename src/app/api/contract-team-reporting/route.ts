@@ -10,6 +10,7 @@ import { sendCtrAlert } from './alerts';
 import { ghlFetch } from '@/lib/ghlFetch';
 import { PIPELINE_NAMES, PIPELINE_ID } from '@/lib/ghlPipelines';
 import { searchGhlOpportunities } from '@/lib/ghlOpportunitySearch';
+import { withRecentSaves } from '@/lib/ctrRecentSaves';
 import { sharedCopy, type Served } from '@/lib/sharedCopy';
 // Safety limit only: hitting it fails the load loudly instead of returning a truncated report.
 const MAX_PAGES = 200;
@@ -591,7 +592,7 @@ export async function GET(request: Request) {
     const params = request ? new URL(request.url).searchParams : new URLSearchParams();
     const historical = params.get('historical') === '1';
     // All statuses is built live every time and never shared.
-    if (historical) return respond(await buildReport(true), Date.now(), 'live', true);
+    if (historical) return respond(await withRecentSaves(await buildReport(true)), Date.now(), 'live', true);
     // One GHL build shared by every tab for 60 s (as 8 Sep to 25 Nov); fresh=1 (Refresh, saves) rebuilds it live.
     const { data: records, fetchedAt, served } = await sharedCopy({
       key: 'ctr:report:v2',
@@ -599,7 +600,7 @@ export async function GET(request: Request) {
       fresh: params.get('fresh') === '1',
       build: () => buildReport(false),
     });
-    return respond(records, fetchedAt, served, false);
+    return respond(await withRecentSaves(records), fetchedAt, served, false);
   } catch (err) {
     console.error('Contract Team Reporting API error:', err);
     const message = err instanceof Error ? err.message : 'Unknown error';

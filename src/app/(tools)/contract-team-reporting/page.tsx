@@ -1635,6 +1635,10 @@ export default function ContractTeamReportingPage() {
   // Fetch data
   const [refreshing, setRefreshing] = useState(false);
   const reportRequest = useRef(0);
+  // GHL's search catches up a little after a write, so a reload straight after a save can return the old value.
+  // Saved values stay on screen for 2 minutes (the server applies the same overlay for every tab).
+  const SAVE_GRACE_MS = 120000;
+  const recentlySaved = useRef<Map<string, { at: number; values: Partial<OpportunityRecord> }>>(new Map());
   const fetchData = useCallback(async (isBackground = false, forceFresh = false) => {
     const request = ++reportRequest.current;
     if (!isBackground) setLoading(true);
@@ -1658,7 +1662,14 @@ export default function ContractTeamReportingPage() {
       USER_MAP = users;
       BA_OPTIONS = Object.entries(users).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
       setSchemaInfo({ fetchedAt: registry.fetchedAt, newFieldCount: registry.newFieldCount });
-      setRecords(data);
+      const now = Date.now();
+      for (const [id, entry] of Array.from(recentlySaved.current.entries())) {
+        if (now - entry.at > SAVE_GRACE_MS) recentlySaved.current.delete(id);
+      }
+      setRecords(recentlySaved.current.size === 0 ? data : data.map((r: OpportunityRecord) => {
+        const entry = recentlySaved.current.get(r.id);
+        return entry ? ({ ...r, ...entry.values } as OpportunityRecord) : r;
+      }));
       setLastRefresh(fetchedAtHeader > 0 ? new Date(fetchedAtHeader) : new Date());
       setError(null);
     } catch (err: any) {
@@ -1849,6 +1860,13 @@ export default function ContractTeamReportingPage() {
         return false;
       } else {
         const data = await res.json();
+        const savedValues: Partial<OpportunityRecord> = {
+          ...changes,
+          ...(assignedTo !== undefined ? { assignedTo } : {}),
+          ...(data.settled?.verifiedValues || {}),
+        };
+        recentlySaved.current.set(recordId, { at: Date.now(), values: { ...(recentlySaved.current.get(recordId)?.values || {}), ...savedValues } });
+        setRecords((prev) => prev.map((r) => (r.id === recordId ? ({ ...r, ...savedValues } as OpportunityRecord) : r)));
         if (reload) {
           await fetchData(true, true);
           setEditedRows((prev) => {

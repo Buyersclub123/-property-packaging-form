@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
     detailsHtml: `<table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Tile</th><th>Tool</th><th>GHL</th><th>Diff</th></tr>${tiles
       .map((t) => `<tr><td>${t.name}</td><td>${t.tool}</td><td>${t.ghl}</td><td>${t.tool - t.ghl > 0 ? '+' : ''}${t.tool - t.ghl}</td></tr>`)
       .join('')}</table>`,
-    action: 'Open the tile in Pipeline Journey and expand Reconciliation detail to see which records differ.',
+    action: 'Compare each stage above in GHL (Property Team pipeline, open opportunities) with the same Pipeline Journey tile to find the records that differ.',
   });
   return NextResponse.json({ ok: true });
 }
