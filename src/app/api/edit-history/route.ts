@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { filterHistory, loadHistory } from '@/lib/editHistory';
+import { emailFromHeaders } from '@/lib/tileAccess';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,6 +8,9 @@ const PAGE_SIZE = 300;
 
 // Read-only edit history for the Edit history page (JT 15/12).
 export async function GET(request: NextRequest) {
+  if (!emailFromHeaders(request.headers)) {
+    return NextResponse.json({ error: 'Not signed in (no Cloudflare Access email).' }, { status: 401 });
+  }
   try {
     const p = request.nextUrl.searchParams;
     const text = (k: string) => p.get(k)?.trim() || undefined;
