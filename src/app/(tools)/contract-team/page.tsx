@@ -6,7 +6,7 @@
 
 // Absolute production URL on purpose: this notice must send people to the live
 // tool no matter where the page is opened from (including a dev build).
-const NEW_TOOL_URL = 'https://property-packaging-form.vercel.app/contract-team-reporting';
+const NEW_TOOL_URL = 'https://buyersclubtools.com.au/contract-team-reporting';
 
 export default function ContractTeamRetiredPage() {
   return (

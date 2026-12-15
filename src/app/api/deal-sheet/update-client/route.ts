@@ -4,6 +4,7 @@ import { updateCachedRecord } from '@/lib/dealSheetCache';
 import { recordDealSheetLink } from '@/lib/linkSweep';
 import { writeOppMirrors, clearOppMirrors, verifyBothSides, mirrorValues, blankMirrors, integrityResponse, prepareHandback, applyHandback, handbackCheck, type Handback } from '@/lib/dealSheetLinkSync';
 import { emailFromHeaders } from '@/lib/tileAccess';
+import { saveIdentityError } from '@/lib/userAuth';
 import { whoName } from '@/lib/reviewOutcomes/contactNote';
 import { addUnlinkAck } from '@/lib/unlinkAcks';
 
@@ -46,6 +47,11 @@ interface ArchiveEntry {
 
 export async function POST(request: NextRequest) {
   try {
+    const email = emailFromHeaders(request.headers);
+    const identityError = saveIdentityError(email);
+    if (identityError) {
+      return NextResponse.json({ error: identityError }, { status: 403 });
+    }
     const body = await request.json();
     const {
       recordId,
@@ -194,7 +200,6 @@ export async function POST(request: NextRequest) {
 
     // 3b. Unlinking an opportunity hands it back (JT 17/11): contact note first, before anything is cleared.
     let handback: Handback | null = null;
-    const email = emailFromHeaders(request.headers);
     if (isRemove && outgoingOppId) {
       try {
         handback = await prepareHandback({

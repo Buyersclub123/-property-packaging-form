@@ -345,6 +345,11 @@ export const newInitiatives: TeamTile = {
       href: '/team/resources/new-initiatives/inbox-mining',
     },
     {
+      name: 'Edit history',
+      description: "Who changed what and when in CTRT, including the tool's own automations (Sydney time).",
+      href: '/team/resources/new-initiatives/edit-history',
+    },
+    {
       name: 'Purchase Analytics',
       description: 'Client property purchases 2019–2026.',
       href: '/team/resources/new-initiatives/purchase-analytics',

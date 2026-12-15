@@ -460,7 +460,7 @@ const FINANCE_PIPELINE_ID = PIPELINE_ID.FINANCE;
 const CONSTRUCTION_PIPELINE_ID = PIPELINE_ID.CONSTRUCTION;
 
 const FULL_FC_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'registeredAddress', label: 'Registered Address', width: 220 },
@@ -499,7 +499,7 @@ const FULL_FC_COLUMNS: ColumnDef[] = [
 ];
 
 const SETTLEMENT_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'registeredAddress', label: 'Registered Address', width: 220 },
@@ -520,7 +520,7 @@ const SETTLEMENT_COLUMNS: ColumnDef[] = [
 ];
 
 const PROJECT_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'registeredAddress', label: 'Registered Address', width: 220 },
@@ -547,7 +547,7 @@ const PROJECT_COLUMNS: ColumnDef[] = [
 ];
 
 const BUILD_DEPOSIT_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'registeredAddress', label: 'Registered Address', width: 220 },
@@ -563,7 +563,7 @@ const BUILD_DEPOSIT_COLUMNS: ColumnDef[] = [
 ];
 
 const UNCON_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'registeredAddress', label: 'Registered Address', width: 220 },
@@ -597,7 +597,7 @@ const UNCON_COLUMNS: ColumnDef[] = [
 ];
 
 const PM_INTRO_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'pipelineStage', label: 'Stage', width: 140 },
@@ -614,7 +614,7 @@ const PM_INTRO_COLUMNS: ColumnDef[] = [
 ];
 
 const FINANCE_TRACKING_COLUMNS: ColumnDef[] = [
-  { key: 'ghlLink', label: 'GHL', width: 50 },
+  { key: 'ghlLink', label: 'GHL', width: 85 },
   { key: 'daysSinceStageChange', label: 'Days since stage change', width: 80 },
   { key: 'pipelineName', label: 'Pipeline', width: 100 },
   { key: 'registeredAddress', label: 'Registered Address', width: 220 },
@@ -656,7 +656,7 @@ const PRESET_VIEWS: ViewDef[] = [
     section: 'Exception',
     builtin: true,
     columns: [
-      { key: 'ghlLink', label: 'GHL', width: 50 }, col('name', 220), col('co_property_address', 220), col('owner'), col('assignedBA'),
+      { key: 'ghlLink', label: 'GHL', width: 85 }, col('name', 220), col('co_property_address', 220), col('owner'), col('assignedBA'),
       col('dealFallenOverDate'), col('dealFallenOverReason', 160), col('financeStatus'), col('co_construction_stage'),
       col('pipelineName', 100), { key: 'pipelineStage', label: 'Stage', width: 140 }, col('co_status'), col('latestStatusUpdate', 250),
     ],
@@ -670,7 +670,7 @@ const PRESET_VIEWS: ViewDef[] = [
     section: 'Exception',
     builtin: true,
     columns: [
-      { key: 'ghlLink', label: 'GHL', width: 50 }, col('name', 220), col('co_property_address', 220), col('pipelineName', 100),
+      { key: 'ghlLink', label: 'GHL', width: 85 }, col('name', 220), col('co_property_address', 220), col('pipelineName', 100),
       { key: 'pipelineStage', label: 'Stage', width: 140 }, col('propertyRecordCount', 90), col('propertyRecordIds', 260), col('co_status'),
     ],
     filters: [{ field: 'propertyRecordIds', operator: 'contains', value: ',' }],
@@ -3602,15 +3602,27 @@ export default function ContractTeamReportingPage() {
                       cellContent = <span className="italic text-gray-400 text-[0.9em]">No record</span>;
                     } else if (col.key === 'ghlLink' && rawValue) {
                       cellContent = (
-                        <a
-                          href={rawValue}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-blue-400 hover:underline"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          Open
-                        </a>
+                        <>
+                          <a
+                            href={rawValue}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-400 hover:underline"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            Open
+                          </a>{' '}
+                          <a
+                            href={`/team/resources/new-initiatives/edit-history?opp=${encodeURIComponent(record.id)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-400 hover:underline"
+                            title="Edit history for this deal"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            History
+                          </a>
+                        </>
                       );
                     } else if (activeView.id.endsWith('-mined') && MINED_KEYS.has(col.key) && displayValue && minedSourceMessageId(record, col.key)) {
                       const field = col.key.slice(CO_PREFIX.length);

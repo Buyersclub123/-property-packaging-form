@@ -1,7 +1,13 @@
 // User email validation and storage
 // Blocks shared email accounts, allows individual @buyersclub.com.au accounts
 
-const BLOCKED_EMAILS = ['properties@buyersclub.com.au', 'packaging@buyersclub.com.au'];
+// Shared mailboxes in Google Workspace (JT 15/12): they can't be tied to a person, so they can't save.
+// test.1@ and test.2@ stay allowed for JT's testing.
+export const SHARED_MAILBOXES = [
+  'accounts', 'agreements', 'automations', 'construction', 'contracts', 'events', 'fcd', 'finance',
+  'info', 'leave', 'marketing', 'packaging', 'properties', 'property', 'research', 'webinar',
+].map((name) => `${name}@buyersclub.com.au`);
+const BLOCKED_EMAILS = SHARED_MAILBOXES;
 const ALLOWED_DOMAIN = '@buyersclub.com.au';
 const USER_EMAIL_STORAGE_KEY = 'property-review-user-email';
 
@@ -14,7 +20,7 @@ export interface UserEmailValidation {
 /**
  * Validate email address
  * - Must be @buyersclub.com.au domain
- * - Cannot be Properties@ or Packaging@
+ * - Cannot be a shared mailbox (SHARED_MAILBOXES)
  */
 export function validateUserEmail(email: string): UserEmailValidation {
   if (!email || email.trim() === '') {
@@ -32,7 +38,7 @@ export function validateUserEmail(email: string): UserEmailValidation {
     return {
       isValid: false,
       email: null,
-      error: 'Shared email accounts (Properties@ or Packaging@) are not allowed. Please use your individual @buyersclub.com.au email address.',
+      error: 'Shared email accounts (e.g. Finance@, Property@ or Packaging@) are not allowed. Please use your individual @buyersclub.com.au email address.',
     };
   }
 
@@ -60,6 +66,16 @@ export function validateUserEmail(email: string): UserEmailValidation {
     email: normalizedEmail,
     error: null,
   };
+}
+
+/**
+ * Why a save must be refused, or null if the editor is a named person.
+ * `email` is the Cloudflare login email (emailFromHeaders), so the edit log always names who saved.
+ */
+export function saveIdentityError(email: string | null): string | null {
+  if (!email) return 'NOT SAVED - your Google login could not be confirmed. Open the tool at https://buyersclubtools.com.au, sign in with your own Google account and try again.';
+  if (BLOCKED_EMAILS.includes(email.trim().toLowerCase())) return `NOT SAVED - ${email} is a shared mailbox. Sign in to Google with your own @buyersclub.com.au account and try again.`;
+  return null;
 }
 
 /**

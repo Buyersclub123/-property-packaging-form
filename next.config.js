@@ -24,12 +24,21 @@ const nextConfig = {
       { source: '/team/resources/new-initiatives/portfolio/:path*', destination: '/portfolio/:path*' },
       { source: '/team/resources/new-initiatives/inbox-mining', destination: '/inbox-mining' },
       { source: '/team/resources/new-initiatives/inbox-mining/:path*', destination: '/inbox-mining/:path*' },
+      { source: '/team/resources/new-initiatives/edit-history', destination: '/edit-history' },
       { source: '/team/resources/new-initiatives/purchase-analytics', destination: '/team/research/purchase-analytics' },
       { source: '/team/resources/new-initiatives/purchase-analytics/:path*', destination: '/team/research/purchase-analytics/:path*' },
     ];
   },
   async redirects() {
     return [
+      // The vercel.app address skips Cloudflare's Google login, so its pages go to buyersclubtools.com.au (JT 15/12).
+      // GHL/Make webhooks and timers (api/), the Buyers Agent portal, embedded calculators and email images stay.
+      {
+        source: '/:path((?!api/|portal|calc-embed/|_next/|logo[.]jpg|favicon[.]ico).*)',
+        has: [{ type: 'host', value: '.*[.]vercel[.]app' }],
+        destination: 'https://buyersclubtools.com.au/:path',
+        permanent: false,
+      },
       { source: '/new-initiatives', destination: '/team/resources/new-initiatives', permanent: false },
       { source: '/guide', destination: '/team/resources/new-initiatives/guide', permanent: false },
       { source: '/journey', destination: '/team/resources/new-initiatives/journey', permanent: false },
@@ -39,6 +48,7 @@ const nextConfig = {
       { source: '/portfolio', destination: '/team/resources/new-initiatives/portfolio', permanent: false },
       { source: '/inbox-mining', destination: '/team/resources/new-initiatives/inbox-mining', permanent: false },
       { source: '/inbox-mining/:path*', destination: '/team/resources/new-initiatives/inbox-mining/:path*', permanent: false },
+      { source: '/edit-history', destination: '/team/resources/new-initiatives/edit-history', permanent: false },
       { source: '/team/research/purchase-analytics', destination: '/team/resources/new-initiatives/purchase-analytics', permanent: false },
     ];
   },

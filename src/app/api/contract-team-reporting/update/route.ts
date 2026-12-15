@@ -4,6 +4,7 @@ import { sendCtrAlert } from '../alerts';
 import { ghlFetch } from '@/lib/ghlFetch';
 import { getDb } from '@/lib/db';
 import { emailFromHeaders } from '@/lib/tileAccess';
+import { saveIdentityError } from '@/lib/userAuth';
 import { HANDOVER_STAGE, SETTLEMENT_CONFIRMED_FIELD_ID, SETTLEMENT_CONFIRMED_KEY, readOpportunity, runSettled } from '@/lib/ctrSettled';
 import { rememberSave } from '@/lib/ctrRecentSaves';
 
@@ -52,6 +53,11 @@ const EXCHANGE_KEEP_STATUSES = new Set(['03_contr_exchanged', '04_settled', '08_
 
 export async function PUT(request: NextRequest) {
   try {
+    const email = emailFromHeaders(request.headers);
+    const identityError = saveIdentityError(email);
+    if (identityError) {
+      return NextResponse.json({ error: identityError }, { status: 403 });
+    }
     const body = await request.json();
     const { opportunityId, changes, assignedTo, propertyRecordId } = body;
     const viewName = typeof body.viewName === 'string' ? body.viewName.slice(0, 200) : null;
@@ -204,7 +210,7 @@ export async function PUT(request: NextRequest) {
         }
       }
       if (assignedTo !== undefined) oppWritten.assignedTo = assignedTo || '';
-      await logEdits(emailFromHeaders(request.headers), opportunityId, propertyRecordId || '', shownBefore, oppWritten, 'opportunity', viewName);
+      await logEdits(email, opportunityId, propertyRecordId || '', shownBefore, oppWritten, 'opportunity', viewName);
     }
 
     // 2. Update the linked Property Review custom object record
@@ -233,12 +239,12 @@ export async function PUT(request: NextRequest) {
         });
         return NextResponse.json({ error: `GHL API error (property record): ${res.status}` }, { status: res.status });
       }
-      await logEdits(emailFromHeaders(request.headers), opportunityId, propertyRecordId, before, propertyProps, 'property', viewName);
+      await logEdits(email, opportunityId, propertyRecordId, before, propertyProps, 'property', viewName);
     }
 
     // 3. Settlement confirmed ticked, or Construction stage set to handover -> the Settled rule in ctrSettled (dry run until switched on).
     const settled = settledTicked || handoverSet
-      ? await runSettled({ email: emailFromHeaders(request.headers), opportunityId, propertyRecordId: propertyRecordId || null, oppBefore, statusInSameSave: 'status' in propertyProps, trigger: settledTicked ? 'tick' : 'handover' })
+      ? await runSettled({ email, opportunityId, propertyRecordId: propertyRecordId || null, oppBefore, statusInSameSave: 'status' in propertyProps, trigger: settledTicked ? 'tick' : 'handover' })
       : undefined;
 
     // Shown on every CTRT tab for 2 minutes while GHL's search catches up.
