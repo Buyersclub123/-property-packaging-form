@@ -825,6 +825,18 @@ export default function ContractTeamReportingPage() {
   const savingRef = useRef<Set<string>>(new Set());
   const saveAllRunning = useRef(false);
   const [saveAllProgress, setSaveAllProgress] = useState<{ done: number; total: number } | null>(null);
+  // Save status message (JT 16/12): GHL busy, save held for the background retry, or the Save All summary.
+  type SaveOutcome = { outcome: 'saved' | 'held' | 'failed' | 'skipped'; error?: string };
+  const HOLD_AFTER_MS = 30_000;
+  const TRY_AGAIN_EVERY_MS = 5_000;
+  const SAVE_TRYING_TEXT = "GHL isn't accepting the update yet. Still trying…";
+  const SAVE_HELD_TEXT = 'Your save is held and will keep being tried in the background. You can carry on. Its progress shows in Edit history.';
+  const [saveNotice, setSaveNotice] = useState<{ kind: 'trying' | 'held' | 'summary' | 'error'; text: string } | null>(null);
+  useEffect(() => {
+    if (saveNotice?.kind !== 'summary') return;
+    const t = setTimeout(() => setSaveNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [saveNotice]);
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
 
   // User identity (email-based)
@@ -1810,14 +1822,12 @@ export default function ContractTeamReportingPage() {
     return Object.entries(edits).some(([k, v]) => v !== original[k as RecordKey]);
   }
 
-  // Returns true when GHL accepted the save. reload=false (Save All): the caller reloads once and clears the edits.
-  async function saveRow(recordId: string, reload = true): Promise<boolean> {
-    // Repeated presses while this row is still saving would send the same save again.
-    if (savingRef.current.has(recordId)) return false;
+  // The row's save as sent to the update API, or null when nothing changed.
+  function buildSave(recordId: string) {
     const edits = editedRows[recordId];
-    if (!edits) return false;
+    if (!edits) return null;
     const original = records.find((r) => r.id === recordId);
-    if (!original) return false;
+    if (!original) return null;
 
     const changes: Record<string, any> = {};
     // Send every edited field that isn't read-only; the update API maps
@@ -1832,76 +1842,139 @@ export default function ContractTeamReportingPage() {
 
     const assignedTo = edits.assignedTo !== undefined && edits.assignedTo !== original.assignedTo ? edits.assignedTo : undefined;
 
-    if (Object.keys(changes).length === 0 && assignedTo === undefined) return false;
+    if (Object.keys(changes).length === 0 && assignedTo === undefined) return null;
 
     // Values on screen when the user saved, for the Opp' edit log (old -> new).
     const before: Record<string, unknown> = {};
     for (const key of Object.keys(changes)) before[key] = original[key] ?? '';
     if (assignedTo !== undefined) before.assignedTo = original.assignedTo ?? '';
 
+    return {
+      original,
+      changes,
+      assignedTo,
+      body: { opportunityId: recordId, changes, assignedTo, propertyRecordId: original['co_record_id'] || undefined, viewName: activeView.name, before },
+    };
+  }
+
+  // GHL accepted the row: show the saved values at once (GHL's search lags). reload=false (Save All): the caller reloads once.
+  async function applySaved(recordId: string, save: NonNullable<ReturnType<typeof buildSave>>, data: any, reload: boolean) {
+    const { original, changes, assignedTo } = save;
+    const savedValues: Partial<OpportunityRecord> = {
+      ...changes,
+      ...(assignedTo !== undefined ? { assignedTo } : {}),
+      ...(data.settled?.verifiedValues || {}),
+    };
+    recentlySaved.current.set(recordId, { at: Date.now(), values: { ...(recentlySaved.current.get(recordId)?.values || {}), ...savedValues } });
+    setRecords((prev) => prev.map((r) => (r.id === recordId ? ({ ...r, ...savedValues } as OpportunityRecord) : r)));
+    if (reload) {
+      await fetchData(true, true);
+      setEditedRows((prev) => {
+        const next = { ...prev };
+        delete next[recordId];
+        return next;
+      });
+    }
+    // Settlement confirmed ticked: show what the automated update did (or would do in dry run).
+    if (data.settled) {
+      const steps = (data.settled.steps || []) as { step: string; result: string; before: string; after: string }[];
+      alert(`Settlement confirmed saved for ${original.opportunityName || original.name}.${data.settled.dryRun ? '\nDry run: the stage and Property Record were NOT changed (switch in Admin > Automated updates).' : ''}\n\n${steps.map((s) => `${s.step}: ${s.result}\n   ${s.before} -> ${s.after}`).join('\n')}`);
+    }
+  }
+
+  // Saves one row (JT 16/12). GHL busy: "still trying" for up to 30 seconds, then the save is held and the
+  // background retry carries on (src/lib/ctrSaveRequests.ts). requestId (Save All): the row was recorded up front;
+  // one try with GHL's usual retries, then held if GHL is still busy, so one busy row doesn't hold up the rest.
+  async function saveRow(recordId: string, reload = true, requestId?: number): Promise<SaveOutcome> {
+    // Repeated presses while this row is still saving would send the same save again.
+    if (savingRef.current.has(recordId)) return { outcome: 'skipped' };
+    const save = buildSave(recordId);
+    if (!save) return { outcome: 'skipped' };
+    const batch = requestId !== undefined;
+    const started = Date.now();
+    let recordedId = requestId;
+
     savingRef.current.add(recordId);
     setSavingIds((prev) => new Set(prev).add(recordId));
     try {
-      const res = await fetch('/api/contract-team-reporting/update', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          opportunityId: recordId,
-          changes,
-          assignedTo,
-          propertyRecordId: original['co_record_id'] || undefined,
-          viewName: activeView.name,
-          before,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        alert(`Save failed: ${data.error || res.status}`);
-        return false;
-      } else {
-        const data = await res.json();
-        const savedValues: Partial<OpportunityRecord> = {
-          ...changes,
-          ...(assignedTo !== undefined ? { assignedTo } : {}),
-          ...(data.settled?.verifiedValues || {}),
-        };
-        recentlySaved.current.set(recordId, { at: Date.now(), values: { ...(recentlySaved.current.get(recordId)?.values || {}), ...savedValues } });
-        setRecords((prev) => prev.map((r) => (r.id === recordId ? ({ ...r, ...savedValues } as OpportunityRecord) : r)));
-        if (reload) {
-          await fetchData(true, true);
-          setEditedRows((prev) => {
-            const next = { ...prev };
-            delete next[recordId];
-            return next;
-          });
+      let payload: Record<string, unknown> = batch ? { requestId, mode: 'batch' } : save.body;
+      for (;;) {
+        const res = await fetch('/api/contract-team-reporting/update', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.status !== 'requested') {
+          if (!batch) setSaveNotice(null);
+          await applySaved(recordId, save, data, reload);
+          return { outcome: 'saved' };
         }
-        // Settlement confirmed ticked: show what the automated update did (or would do in dry run).
-        if (data.settled) {
-          const steps = (data.settled.steps || []) as { step: string; result: string; before: string; after: string }[];
-          alert(`Settlement confirmed saved for ${original.opportunityName || original.name}.${data.settled.dryRun ? '\nDry run: the stage and Property Record were NOT changed (switch in Admin > Automated updates).' : ''}\n\n${steps.map((s) => `${s.step}: ${s.result}\n   ${s.before} -> ${s.after}`).join('\n')}`);
+        if (res.status === 202 && data.requestId) {
+          recordedId = data.requestId;
+          if (batch) return { outcome: 'held' };
+          if (Date.now() - started >= HOLD_AFTER_MS) {
+            setSaveNotice({ kind: 'held', text: SAVE_HELD_TEXT });
+            return { outcome: 'held' };
+          }
+          setSaveNotice({ kind: 'trying', text: SAVE_TRYING_TEXT });
+          await new Promise((resolve) => setTimeout(resolve, TRY_AGAIN_EVERY_MS));
+          payload = { requestId: data.requestId };
+          continue;
         }
-        return true;
+        const error = data.error || `HTTP ${res.status}`;
+        if (!batch) {
+          setSaveNotice(null);
+          alert(`Save failed: ${error}`);
+        }
+        return { outcome: 'failed', error };
       }
     } catch (err: any) {
-      alert(`Save error: ${err.message}`);
-      return false;
+      // Lost contact after the save was recorded: the background retry carries on with it.
+      if (recordedId !== undefined) {
+        if (!batch) setSaveNotice({ kind: 'held', text: SAVE_HELD_TEXT });
+        return { outcome: 'held' };
+      }
+      if (!batch) alert(`Save error: ${err.message}`);
+      return { outcome: 'failed', error: err.message };
     } finally {
       savingRef.current.delete(recordId);
       setSavingIds((prev) => { const s = new Set(prev); s.delete(recordId); return s; });
     }
   }
 
-  // Save All: one row at a time (not all at once), then one reload at the end instead of one per row.
+  // Save All: every ticked row is recorded as Requested first (so closing the tab loses nothing), then sent one at a
+  // time, then one reload and one summary at the end instead of a pop-up per row.
   async function saveSelectedRows() {
     if (saveAllRunning.current) return;
-    const toSave = Array.from(selectedRowIds).filter((id) => hasEdits(id));
-    if (toSave.length === 0) return;
+    const rows = Array.from(selectedRowIds)
+      .filter((id) => hasEdits(id))
+      .map((id) => ({ id, save: buildSave(id) }))
+      .filter((r): r is { id: string; save: NonNullable<ReturnType<typeof buildSave>> } => !!r.save);
+    if (rows.length === 0) return;
     saveAllRunning.current = true;
+    setSaveNotice(null);
     const saved: string[] = [];
+    const failed: string[] = [];
+    let held = 0;
     try {
-      for (let i = 0; i < toSave.length; i++) {
-        setSaveAllProgress({ done: i + 1, total: toSave.length });
-        if (await saveRow(toSave[i], false)) saved.push(toSave[i]);
+      setSaveAllProgress({ done: 0, total: rows.length });
+      const reg = await fetch('/api/contract-team-reporting/update/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ saves: rows.map((r) => r.save.body) }),
+      });
+      const regData = await reg.json().catch(() => ({}));
+      if (!reg.ok || !Array.isArray(regData.requestIds) || regData.requestIds.length !== rows.length) {
+        alert(`Save All failed: ${regData.error || `HTTP ${reg.status}`}. Nothing was saved.`);
+        return;
+      }
+      for (let i = 0; i < rows.length; i++) {
+        setSaveAllProgress({ done: i + 1, total: rows.length });
+        const result = await saveRow(rows[i].id, false, regData.requestIds[i]);
+        if (result.outcome === 'saved') saved.push(rows[i].id);
+        else if (result.outcome === 'failed') failed.push(`${rows[i].save.original.opportunityName || rows[i].save.original.name}: ${result.error}`);
+        else held++;
       }
       if (saved.length > 0) {
         await fetchData(true, true);
@@ -1911,6 +1984,13 @@ export default function ContractTeamReportingPage() {
           return next;
         });
       }
+      const summary = `${saved.length} saved, ${held} held: still being tried in the background, ${failed.length} failed.`;
+      setSaveNotice({
+        kind: failed.length ? 'error' : held ? 'held' : 'summary',
+        text: failed.length ? `${summary}\n\n${failed.join('\n')}` : held ? `${summary} Progress shows in Edit history.` : summary,
+      });
+    } catch (err: any) {
+      alert(`Save All error: ${err.message}. Rows already recorded keep being tried in the background; check Edit history.`);
     } finally {
       saveAllRunning.current = false;
       setSaveAllProgress(null);
@@ -2476,6 +2556,29 @@ export default function ContractTeamReportingPage() {
                   : editMode ? (multiSelectMode ? '⚡ Multi-Edit' : 'Exit Edit Mode') : 'Edit Mode'}
               </button>
 
+              {saveNotice && createPortal(
+                <div
+                  role="status"
+                  style={{ position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', width: 'min(720px, 92vw)', zIndex: 10000 }}
+                  className={`whitespace-pre-wrap rounded-lg border-2 px-6 py-4 text-lg font-semibold shadow-2xl ${
+                    saveNotice.kind === 'trying' ? 'border-amber-500 bg-amber-100 text-amber-950'
+                      : saveNotice.kind === 'held' ? 'border-blue-500 bg-blue-100 text-blue-950'
+                        : saveNotice.kind === 'error' ? 'border-red-500 bg-red-100 text-red-950'
+                          : 'border-green-500 bg-green-100 text-green-950'
+                  }`}
+                >
+                  <div className="flex items-start gap-4">
+                    <div className="flex-1">{saveNotice.text}</div>
+                    {saveNotice.kind !== 'trying' && (
+                      <button onClick={() => setSaveNotice(null)} className="rounded border border-current px-3 py-1 text-sm font-semibold">Close</button>
+                    )}
+                  </div>
+                  {(saveNotice.kind === 'held' || saveNotice.kind === 'error') && (
+                    <a href="/edit-history" target="_blank" rel="noreferrer" className="mt-2 block text-sm font-normal underline">Open Edit history</a>
+                  )}
+                </div>,
+                document.body,
+              )}
               {/* Save (visible when selected row(s) have edits) */}
               {editMode && !multiSelectMode && selectedRowId && hasEdits(selectedRowId) && (
                 <button

@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
     const text = (k: string) => p.get(k)?.trim() || undefined;
     const rows = await loadHistory();
     const filtered = filterHistory(rows, {
+      status: text('status'),
       person: text('person'),
       opportunity: text('opportunity'),
       address: text('address'),

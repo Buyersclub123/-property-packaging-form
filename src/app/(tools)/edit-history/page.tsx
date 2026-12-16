@@ -6,12 +6,18 @@ import BackLink from '@/components/BackLink';
 import type { HistoryRow } from '@/lib/editHistory';
 
 // Edit history (JT 15/12): who changed what and when, newest first, in Sydney time. Read-only.
+// Status (JT 16/12): Requested (reached the tool, still being tried), Saved (GHL accepted it), Failed (with the reason).
 
 const TIMERS = new Set(['Nightly timer', 'Link sweep timer']);
 const SHORT = 90;
+const STATUS_STYLE: Record<HistoryRow['status'], string> = {
+  Requested: 'bg-amber-100 text-amber-800',
+  Saved: 'bg-green-100 text-green-800',
+  Failed: 'bg-red-100 text-red-800',
+};
 
-type Filters = { person: string; opportunity: string; address: string; recordId: string; field: string; from: string; to: string; repeats: boolean; opp: string };
-const EMPTY: Filters = { person: '', opportunity: '', address: '', recordId: '', field: '', from: '', to: '', repeats: false, opp: '' };
+type Filters = { status: string; person: string; opportunity: string; address: string; recordId: string; field: string; from: string; to: string; repeats: boolean; opp: string };
+const EMPTY: Filters = { status: '', person: '', opportunity: '', address: '', recordId: '', field: '', from: '', to: '', repeats: false, opp: '' };
 
 const sydneyTime = (iso: string) =>
   new Date(iso).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
@@ -41,6 +47,15 @@ function Who({ row }: { row: HistoryRow }) {
   );
 }
 
+function Status({ row }: { row: HistoryRow }) {
+  return (
+    <div className="min-w-[90px] max-w-[220px]">
+      <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${STATUS_STYLE[row.status]}`}>{row.status}</span>
+      {row.statusNote && <div className="mt-0.5 text-[11px] text-gray-500"><Value text={row.statusNote} /></div>}
+    </div>
+  );
+}
+
 export default function EditHistoryPage() {
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const [query, setQuery] = useState<Filters | null>(null);
@@ -50,6 +65,14 @@ export default function EditHistoryPage() {
   const [fields, setFields] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [showInfo, setShowInfo] = useState(true);
+  useEffect(() => {
+    if (localStorage.getItem('editHistoryInfoHidden') === '1') setShowInfo(false);
+  }, []);
+  const toggleInfo = (show: boolean) => {
+    setShowInfo(show);
+    localStorage.setItem('editHistoryInfoHidden', show ? '0' : '1');
+  };
 
   useEffect(() => {
     const opp = new URLSearchParams(window.location.search).get('opp') || '';
@@ -103,14 +126,32 @@ export default function EditHistoryPage() {
     <div className="min-h-screen bg-gray-50">
       <TopNavBar />
       <main className="px-6 py-4 text-[13px] text-gray-800">
-        <BackLink fallback="/team/resources/new-initiatives" />
-        <h1 className="mb-2 mt-2 text-xl font-semibold">Edit history</h1>
-        <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2">
-          Shows changes saved through CTRT and the tool&apos;s own automations, newest first.{' '}
-          <b>Changes made directly in GHL are not shown here.</b> Times are Sydney time.
+        <div className="mb-3 flex items-center gap-4">
+          <BackLink fallback="/team/resources/new-initiatives" />
+          <h1 className="whitespace-nowrap text-xl font-semibold">Edit history</h1>
+          {showInfo ? (
+            <div className="flex flex-1 items-start gap-3 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-[12px]">
+              <div className="flex-1">
+                Shows changes saved through CTRT and the tool&apos;s own automations, newest first.{' '}
+                <b>Changes made directly in GHL are not shown here.</b> Times are Sydney time.{' '}
+                Status: <b>Requested</b> = reached the tool and still being sent to GHL; <b>Saved</b> = GHL accepted it; <b>Failed</b> = not saved, with the reason.
+              </div>
+              <button className="whitespace-nowrap text-[12px] text-blue-600 hover:underline" onClick={() => toggleInfo(false)}>Hide</button>
+            </div>
+          ) : (
+            <button className="mt-1 text-[12px] text-blue-600 hover:underline" onClick={() => toggleInfo(true)}>About this page</button>
+          )}
         </div>
 
         <div className="mb-3 flex flex-wrap gap-3 rounded border border-gray-200 bg-white p-3">
+          {box('Status', (
+            <select className={input} value={filters.status} onChange={(e) => set('status', e.target.value)}>
+              <option value="">All</option>
+              <option value="Requested">Requested</option>
+              <option value="Saved">Saved</option>
+              <option value="Failed">Failed</option>
+            </select>
+          ))}
           {box('Person', (
             <select className={input} value={filters.person} onChange={(e) => set('person', e.target.value)}>
               <option value="">All</option>
@@ -154,7 +195,7 @@ export default function EditHistoryPage() {
           <table className="w-full border-collapse">
             <thead>
               <tr className="bg-gray-100 text-left text-[12px]">
-                {['When (Sydney)', 'Who', 'Opportunity', 'Property address', 'Record ID', 'Field', 'Old value', 'New value', 'Report'].map((h) => (
+                {['When (Sydney)', 'Status', 'Who', 'Opportunity', 'Property address', 'Record ID', 'Field', 'Old value', 'New value', 'Report'].map((h) => (
                   <th key={h} className="whitespace-nowrap border-b border-gray-200 px-2 py-2">{h}</th>
                 ))}
               </tr>
@@ -163,6 +204,7 @@ export default function EditHistoryPage() {
               {rows.map((r) => (
                 <tr key={r.key} className="border-b border-gray-100 align-top">
                   <td className="whitespace-nowrap px-2 py-1.5">{sydneyTime(r.at)}</td>
+                  <td className="px-2 py-1.5"><Status row={r} /></td>
                   <td className="px-2 py-1.5"><Who row={r} /></td>
                   <td className="px-2 py-1.5">
                     {r.opportunityId ? (
@@ -178,7 +220,7 @@ export default function EditHistoryPage() {
                 </tr>
               ))}
               {!loading && !rows.length && !error && (
-                <tr><td colSpan={9} className="px-2 py-6 text-center text-gray-500">No changes match these filters.</td></tr>
+                <tr><td colSpan={10} className="px-2 py-6 text-center text-gray-500">No changes match these filters.</td></tr>
               )}
             </tbody>
           </table>

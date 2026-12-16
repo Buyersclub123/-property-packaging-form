@@ -4,12 +4,22 @@ import { getRedisClient } from '@/lib/redis';
 import { ghlFetch } from '@/lib/ghlFetch';
 import { fuzzyMatch } from '@/lib/fuzzySearch';
 import { CO_CHANGE_DATE_FIELDS, getFieldLabel, getPropertyOptionLabel } from '@/app/api/contract-team-reporting/fields';
+import { requestFields, type CtrSaveBody } from '@/lib/ctrSave';
 
 // Edit history (JT 15/12): every change saved through CTRT, plus the tool's own automations, newest first.
 // Read-only. Sources: ctr_edit_log (people's saves), ctr_settled_log (Settled rule), ctr_stamp_log (nightly
 // change-date stamp) and link_sweep_log (link sweep). Changes made directly in GHL are not in any of them.
+// Status (JT 16/12): saves still being tried, or that failed, come from ctr_save_requests (src/lib/ctrSaveRequests.ts),
+// read fresh on every load; everything in the logs above is Saved.
 
-export interface HistoryRow {
+export type HistoryStatus = 'Requested' | 'Saved' | 'Failed';
+
+export interface HistoryRow extends BaseRow {
+  status: HistoryStatus;
+  statusNote: string;
+}
+
+interface BaseRow {
   key: string;
   at: string;
   who: string;
@@ -25,9 +35,11 @@ export interface HistoryRow {
   newValue: string;
   report: string;
   repeat: boolean;
+  requestId?: number | null;
 }
 
 export interface HistoryFilters {
+  status?: string;
   person?: string;
   opportunity?: string;
   address?: string;
@@ -89,6 +101,7 @@ export function sydneyDate(iso: string): string {
 
 const near = (a: string, b: string, ms = 15000) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) <= ms;
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString());
+const text = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 type Names = { opp: Map<string, string>; address: Map<string, string>; recordOpp: Map<string, string>; oppRecord: Map<string, string> };
 
@@ -181,15 +194,21 @@ async function staffNames(): Promise<Map<string, string>> {
   return map;
 }
 
-let rowsCache: { at: number; rows: HistoryRow[] } | null = null;
+type Base = { rows: BaseRow[]; names: Names; person: (email: string | null) => string };
+let rowsCache: { at: number; base: Base } | null = null;
 
-/** Every history line, newest first. Cached for a minute so filtering doesn't re-read the logs. */
+/** Every history line, newest first. The logs are cached for a minute so filtering doesn't re-read them; save statuses are read fresh. */
 export async function loadHistory(options: { nameReads?: number; fresh?: boolean } = {}): Promise<HistoryRow[]> {
-  if (!options.fresh && rowsCache && Date.now() - rowsCache.at < ROWS_CACHE_MS) return rowsCache.rows;
+  const base = !options.fresh && rowsCache && Date.now() - rowsCache.at < ROWS_CACHE_MS ? rowsCache.base : await loadBase(options.nameReads);
+  return withSaveStatus(base);
+}
+
+async function loadBase(nameReads?: number): Promise<Base> {
   const sql = getDb();
   await ensureNamesTable();
+  await sql`ALTER TABLE ctr_edit_log ADD COLUMN IF NOT EXISTS request_id integer`.catch((e) => console.warn('Edit history: request_id column not added:', e));
   const [edits, settled, stamps, sweeps] = await Promise.all([
-    sql`SELECT id, at, user_email, opportunity_id, record_id, field, old_value, new_value, object, view_name FROM ctr_edit_log`,
+    sql`SELECT id, at, user_email, opportunity_id, record_id, field, old_value, new_value, object, view_name, request_id FROM ctr_edit_log`,
     sql`SELECT id, at, user_email, opportunity_id, record_id, step, field, old_value, new_value, result, opportunity_name FROM ctr_settled_log
         WHERE NOT dry_run AND field IS NOT NULL AND step NOT LIKE 'run%'`.catch(() => []),
     sql`SELECT id, at, object, record_id, field, old_value, new_value, date_field, date_written, result FROM ctr_stamp_log
@@ -207,7 +226,7 @@ export async function loadHistory(options: { nameReads?: number; fresh?: boolean
 
   const staff = await staffNames();
   const person = (email: string | null) => (email ? staff.get(email.toLowerCase()) || email : NO_LOGIN);
-  const rows: HistoryRow[] = [];
+  const rows: BaseRow[] = [];
   const base = (opportunityId: string, recordId: string) => ({ opportunityId, recordId, opportunityName: '', propertyAddress: '' });
 
   for (const r of edits) {
@@ -222,6 +241,7 @@ export async function loadHistory(options: { nameReads?: number; fresh?: boolean
       object, field: fieldLabel(object, r.field), oldValue, newValue,
       report: r.view_name || (at < OPP_LOGGED_FROM ? '(not recorded before 8 Dec)' : ''),
       repeat: oldValue === newValue,
+      requestId: r.request_id ?? null,
     });
   }
   // The Exchange rule sets the Property Record status in the same save as an Exchange Date edit.
@@ -291,21 +311,64 @@ export async function loadHistory(options: { nameReads?: number; fresh?: boolean
     if (!r.recordId && r.opportunityId) r.recordId = names.oppRecord.get(r.opportunityId) || '';
     if (!r.opportunityId && r.recordId) r.opportunityId = names.recordOpp.get(r.recordId) || '';
   }
-  rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  rows.sort(newestFirst);
   // Newest lines first, so the top of the page gets its names before older lines.
-  await readMissingNames(names, [...new Set(rows.map((r) => r.opportunityId))], [...new Set(rows.map((r) => r.recordId))], options.nameReads ?? NAME_READS_PER_LOAD)
+  await readMissingNames(names, [...new Set(rows.map((r) => r.opportunityId))], [...new Set(rows.map((r) => r.recordId))], nameReads ?? NAME_READS_PER_LOAD)
     .catch((e) => console.warn('Edit history: names not read from GHL:', e));
   for (const r of rows) {
     r.opportunityName = names.opp.get(r.opportunityId) || '';
     r.propertyAddress = names.address.get(r.recordId) || '';
   }
-  rowsCache = { at: Date.now(), rows };
-  return rows;
+  const result = { rows, names, person };
+  rowsCache = { at: Date.now(), base: result };
+  return result;
 }
 
+function newestFirst(a: { at: string }, b: { at: string }): number {
+  return a.at < b.at ? 1 : a.at > b.at ? -1 : 0;
+}
+
+/**
+ * Logged lines are Saved (with the save's note, e.g. "Saved on try 3"). Saves still Requested or Failed add one line
+ * per field not yet in GHL. A save that has just been Saved but isn't in the cached log yet is shown from its request.
+ */
+async function withSaveStatus(base: Base): Promise<HistoryRow[]> {
+  const requests = await getDb()`SELECT id, created_at, user_email, opportunity_id, record_id, view_name, body, status, attempts, opp_done, note
+    FROM ctr_save_requests`.catch(() => [] as Record<string, any>[]);
+  const byId = new Map(requests.map((q) => [Number(q.id), q]));
+  const logged = new Set(base.rows.map((r) => r.requestId).filter((id): id is number => !!id));
+
+  const rows: HistoryRow[] = base.rows.map((r) => {
+    const q = r.requestId ? byId.get(r.requestId) : undefined;
+    return { ...r, status: 'Saved', statusNote: q?.status === 'saved' ? q.note || '' : '' };
+  });
+  for (const q of requests) {
+    const id = Number(q.id);
+    if (q.status === 'saved' && logged.has(id)) continue;
+    const status: HistoryStatus = q.status === 'saved' ? 'Saved' : q.status === 'failed' ? 'Failed' : 'Requested';
+    const body = q.body as CtrSaveBody;
+    const before = (body.before || {}) as Record<string, unknown>;
+    const opportunityId = String(q.opportunity_id || '');
+    const recordId = q.record_id || base.names.oppRecord.get(opportunityId) || '';
+    const note = q.note || (status === 'Requested' ? (q.attempts ? 'Being sent to GHL' : 'Waiting to be sent') : '');
+    for (const f of requestFields(body, status !== 'Saved' && q.opp_done)) {
+      const raw = f.key === 'assignedTo' ? body.assignedTo : body.changes?.[f.key];
+      rows.push({
+        key: `req:${id}:${f.key}`, at: iso(q.created_at), opportunityId, recordId,
+        opportunityName: base.names.opp.get(opportunityId) || '', propertyAddress: base.names.address.get(recordId) || '',
+        who: base.person(q.user_email), whoEmail: q.user_email, automation: null, object: f.object, field: fieldLabel(f.object, f.field),
+        oldValue: f.key in before ? plainValue(f.object, f.field, text(before[f.key])) : '(not recorded)',
+        newValue: plainValue(f.object, f.field, text(raw)),
+        report: q.view_name || '', repeat: false, requestId: id, status, statusNote: note,
+      });
+    }
+  }
+  return rows.sort(newestFirst);
+}
 
 export function filterHistory(rows: HistoryRow[], f: HistoryFilters): HistoryRow[] {
   return rows.filter((r) => (f.showRepeats || !r.repeat)
+    && (!f.status || r.status === f.status)
     && (!f.person || r.who === f.person)
     && (!f.field || r.field === f.field)
     && (!f.opportunityId || r.opportunityId === f.opportunityId)

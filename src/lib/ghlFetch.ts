@@ -93,13 +93,18 @@ function recordStat(source: string, url: string, status: number | 'network', att
     .catch((e) => console.warn('[ghlFetch] stats write failed:', e));
 }
 
-export async function ghlFetch(url: string, init?: RequestInit, source = 'unknown'): Promise<Response> {
+/** GHL busy or down (worth trying again later), as opposed to GHL rejecting the request itself. */
+export function isRetryableGhl(status: number, body: string): boolean {
+  return RETRYABLE_STATUSES.has(status) || body.toLowerCase().includes('timed out');
+}
+
+export async function ghlFetch(url: string, init?: RequestInit, source = 'unknown', maxRetries = MAX_RETRIES): Promise<Response> {
   let lastError: unknown;
 
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0) {
       const delay = BASE_DELAY_MS * Math.pow(2, attempt - 1);
-      console.warn(`[ghlFetch] Retry ${attempt}/${MAX_RETRIES} after ${delay}ms for ${url}`);
+      console.warn(`[ghlFetch] Retry ${attempt}/${maxRetries} after ${delay}ms for ${url}`);
       await sleep(delay);
     }
 
@@ -113,19 +118,16 @@ export async function ghlFetch(url: string, init?: RequestInit, source = 'unknow
 
       // GHL sometimes returns 401 with "Command timed out" — that's a timeout, not auth failure
       const body = await response.clone().text();
-      const isTimeout = body.toLowerCase().includes('timed out');
-      const isRetryable = RETRYABLE_STATUSES.has(response.status) || isTimeout;
-
-      if (!isRetryable) return response;
+      if (!isRetryableGhl(response.status, body)) return response;
 
       console.warn(`[ghlFetch] Attempt ${attempt + 1} got ${response.status}: ${body.slice(0, 200)}`);
       lastError = response;
-      if (attempt === MAX_RETRIES) return response;
+      if (attempt === maxRetries) return response;
     } catch (err) {
       recordStat(source, url, 'network', attempt, Date.now() - t0);
       console.warn(`[ghlFetch] Attempt ${attempt + 1} network error:`, err);
       lastError = err;
-      if (attempt === MAX_RETRIES) throw err;
+      if (attempt === maxRetries) throw err;
     }
   }
 

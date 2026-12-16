@@ -53,6 +53,10 @@
       "schedule": "0 15 * * *"
     },
     {
+      "path": "/api/contract-team-reporting/save-retry-cron",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/contract-team-reporting/link-sweep-cron",
       "schedule": "*/15 * * * *"
     },
