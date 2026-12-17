@@ -328,6 +328,11 @@ export const newInitiatives: TeamTile = {
   description: 'Sandpit for work in progress: read-only demos before they become team tools.',
   subTiles: [
     {
+      name: 'Portfolio Reviews (Canonical Preview)',
+      description: 'Canonical v31 client directory, 4-step Portfolio Review Pack builder, and 6–12m Booking & Cadence Planner.',
+      href: '/team/sales/portfolio-reviews',
+    },
+    {
       name: 'Pipeline Journey',
       description: 'Where every deal is across Contract, Finance, Construction and Property Record (read-only).',
       href: '/team/resources/new-initiatives/journey',
