@@ -569,6 +569,7 @@ export default function PortfolioReviewsPage() {
                 <option value="">All Data Health</option>
                 <option value="Owner Conflict">Owner Conflict</option>
                 <option value="No Owner">No Owner</option>
+                <option value="Unknown Entity">Unknown Entity</option>
                 <option value="Missing Valuation">Missing Valuation</option>
                 <option value="No Rent">No Rent</option>
                 <option value="Review Overdue">Review Overdue</option>
@@ -784,8 +785,19 @@ export default function PortfolioReviewsPage() {
                                                 }`}>
                                                   {isResold ? d.sold_or_resold : d.settled_or_inflight}
                                                 </span>
-                                                <div className="text-[10px] text-slate-500 mt-0.5">
-                                                  {d.entity_type || 'Personal'}{d.entity_name ? ` · ${d.entity_name}` : ''}
+                                                <div className="text-[10px] mt-0.5 flex items-center gap-1 flex-wrap">
+                                                  <span className={`px-1.5 py-0.2 rounded font-semibold ${
+                                                    !d.entity_type || d.entity_type === 'Unknown'
+                                                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                                      : d.entity_type === 'SMSF'
+                                                        ? 'bg-purple-100 text-purple-900'
+                                                        : d.entity_type === 'Trust or Company'
+                                                          ? 'bg-blue-100 text-blue-900'
+                                                          : 'bg-slate-100 text-slate-700'
+                                                  }`}>
+                                                    {d.entity_type || 'Unknown'}
+                                                  </span>
+                                                  {d.entity_name && <span className="text-slate-500 truncate max-w-[180px]">{d.entity_name}</span>}
                                                 </div>
                                               </td>
                                               <td className="p-2 text-right tabular-nums font-medium">{fmtMoney(d.purchase_price)}</td>
@@ -802,6 +814,7 @@ export default function PortfolioReviewsPage() {
                                                   onClick={() => {
                                                     setEditingDealId(editingDealId === d.deal_id ? null : d.deal_id);
                                                     setDealForm({
+                                                      entity_type: d.entity_type || 'Unknown',
                                                       value_mid: d.value_mid ?? '',
                                                       val_source: d.val_source || 'Consultant entered',
                                                       current_rent_pw: d.current_rent_pw ?? '',
@@ -833,6 +846,19 @@ export default function PortfolioReviewsPage() {
                                               <tr className="bg-blue-50/70">
                                                 <td colSpan={6} className="p-3">
                                                   <div className="flex flex-wrap gap-2 items-end">
+                                                    <div>
+                                                      <label className="block text-[10px] font-semibold text-slate-600">Purchasing Type</label>
+                                                      <select
+                                                        value={dealForm.entity_type || 'Unknown'}
+                                                        onChange={(e) => setDealForm({ ...dealForm, entity_type: e.target.value })}
+                                                        className="w-36 px-2 py-1 text-xs border rounded bg-white font-semibold"
+                                                      >
+                                                        <option value="Unknown">Unknown (Needs Review)</option>
+                                                        <option value="Personal">Personal</option>
+                                                        <option value="Trust or Company">Trust or Company</option>
+                                                        <option value="SMSF">SMSF</option>
+                                                      </select>
+                                                    </div>
                                                     <div>
                                                       <label className="block text-[10px] font-semibold text-slate-600">Current Value ($)</label>
                                                       <input type="number" value={dealForm.value_mid} onChange={(e) => setDealForm({ ...dealForm, value_mid: e.target.value })} className="w-28 px-2 py-1 text-xs border rounded bg-white" />

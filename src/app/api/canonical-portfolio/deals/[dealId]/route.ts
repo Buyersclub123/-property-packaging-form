@@ -37,8 +37,22 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ dealId: s
       });
     }
 
-    // 2. Save Valuation + Rent + Loan + Property Type/Use (inline edit or Pack Builder!)
+    // 2. Save Valuation + Rent + Loan + Purchasing Type + Property Type/Use (inline edit or Pack Builder!)
     if (body.action === 'save_metrics') {
+      if (body.entity_type && body.entity_type !== cur.entity_type) {
+        const nextEntity = String(body.entity_type).trim();
+        await sql`
+          UPDATE canonical_deals
+          SET entity_type = ${nextEntity}, updated_at = NOW()
+          WHERE deal_id = ${dealId}
+        `;
+        await logCanonicalEdit({
+          entityType: 'deal', entityId: dealId, entityLabel: label,
+          action: 'update', fieldName: 'entity_type',
+          oldValue: cur.entity_type, newValue: nextEntity,
+          editedByEmail: editorEmail, editedByName: editorName, reason: 'Updated purchasing type',
+        });
+      }
       if (body.property_type || body.property_use) {
         await sql`
           UPDATE canonical_deals

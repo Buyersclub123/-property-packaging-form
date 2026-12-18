@@ -25,6 +25,7 @@ export interface CanonicalHouseholdSummary {
   y2026_unconditionals: number;
   earliest_purchase_year: number | null;
   rent_count: number;
+  unknown_entity_count: number;
   total_rent_pw: number;
   last_sat_at: string | null;
   last_meeting_at: string | null;
@@ -115,6 +116,7 @@ export async function listCanonicalHouseholds(): Promise<{
         COUNT(*) FILTER (WHERE d.in_year_summary = TRUE AND d.unconditional_year = 2026)::int AS y2026_unconditionals,
         MIN(d.unconditional_year) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%' AND d.unconditional_year IS NOT NULL)::int AS earliest_purchase_year,
         COUNT(dr.rent_pw) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%' AND dr.rent_pw > 0)::int AS rent_count,
+        COUNT(*) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%' AND (d.entity_type IS NULL OR TRIM(d.entity_type) = '' OR d.entity_type = 'Unknown'))::int AS unknown_entity_count,
         COALESCE(SUM(dr.rent_pw) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%'), 0)::numeric AS total_rent_pw
       FROM canonical_deals d
       LEFT JOIN latest_val lv ON lv.deal_id = d.deal_id
@@ -193,6 +195,7 @@ export async function listCanonicalHouseholds(): Promise<{
       COALESCE(da.y2026_unconditionals, 0)::int AS y2026_unconditionals,
       da.earliest_purchase_year,
       COALESCE(da.rent_count, 0)::int AS rent_count,
+      COALESCE(da.unknown_entity_count, 0)::int AS unknown_entity_count,
       COALESCE(da.total_rent_pw, 0)::numeric AS total_rent_pw,
       ra.last_sat_at,
       ra.last_meeting_at,
@@ -257,6 +260,7 @@ export async function listCanonicalHouseholds(): Promise<{
     if (Number(r.settled_deals || 0) > 0 && Number(r.rent_count || 0) < Number(r.settled_deals || 0)) {
       flags.push('No Rent');
     }
+    if (Number(r.unknown_entity_count || 0) > 0) flags.push('Unknown Entity');
     if (bucket === 'overdue_12m' || bucket === 'rebook') flags.push('Review Overdue');
 
     return {
@@ -284,6 +288,7 @@ export async function listCanonicalHouseholds(): Promise<{
       y2026_unconditionals: Number(r.y2026_unconditionals || 0),
       earliest_purchase_year: r.earliest_purchase_year ? Number(r.earliest_purchase_year) : null,
       rent_count: Number(r.rent_count || 0),
+      unknown_entity_count: Number(r.unknown_entity_count || 0),
       total_rent_pw: Number(r.total_rent_pw || 0),
       last_sat_at: lastSat ? lastSat.toISOString().slice(0, 10) : null,
       last_meeting_at: r.last_meeting_at ? new Date(r.last_meeting_at).toISOString().slice(0, 10) : null,

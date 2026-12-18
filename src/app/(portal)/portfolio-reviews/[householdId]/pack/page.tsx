@@ -8,7 +8,7 @@ const DISCLAIMER =
   'Past performance is not a guarantee of future results. Individual results vary. General information only, not financial, tax, or credit advice.';
 const STATES = ['QLD', 'VIC', 'WA', 'SA', 'NSW', 'TAS', 'ACT', 'NT'];
 const TYPES = ['Standalone house', 'Dual key', 'Duplex', 'Townhouse', 'Unit / apartment', 'Other'];
-const ENTITIES = ['Personal', 'Trust or Company', 'SMSF'] as const;
+const ENTITIES = ['Personal', 'Trust or Company', 'SMSF', 'Unknown'] as const;
 type PurchasingType = (typeof ENTITIES)[number];
 
 const num = (v: any) => {
@@ -24,12 +24,14 @@ const fmtK = (v: number) =>
       : fmt$(v);
 
 function normalizeEntity(raw: string | null | undefined): PurchasingType {
-  const s = String(raw || '').toLowerCase();
+  const s = String(raw || '').toLowerCase().trim();
+  if (!s || s === 'unknown') return 'Unknown';
   if (s.includes('smsf') || s.includes('super') || s.includes('custodian') || s.includes('bare trust')) return 'SMSF';
   if (s.includes('trust') || s.includes('family') || s.includes('unit') || s.includes('comp') || s.includes('pty') || s.includes('ltd')) {
     return 'Trust or Company';
   }
-  return 'Personal';
+  if (s.includes('pers')) return 'Personal';
+  return 'Unknown';
 }
 
 function yearsHeldFromDate(dateStr: string): number {
@@ -47,6 +49,7 @@ const ENTITY_BADGE: Record<PurchasingType, string> = {
   Personal: 'bg-slate-100 text-slate-800 border-slate-300',
   'Trust or Company': 'bg-blue-50 text-blue-800 border-blue-200',
   SMSF: 'bg-purple-100 text-purple-900 border-purple-300',
+  Unknown: 'bg-amber-100 text-amber-900 border-amber-300',
 };
 
 function MoneyInput({
@@ -208,7 +211,7 @@ export default function PortfolioReviewPackPage() {
             purchased_through_bc: d.purchased_through_bc !== false,
             type: d.property_type || 'Standalone house',
             use: isPpor ? 'PPOR' : 'Investment',
-            includeEquity: ent !== 'SMSF', // Personal + Trust or Company included by default; SMSF ring-fenced by default!
+            includeEquity: ent === 'Personal' || ent === 'Trust or Company', // SMSF and Unknown ring-fenced by default!
             date: d.milestone_date || (d.unconditional_year ? `${d.unconditional_year}` : ''),
             price: num(d.purchase_price),
             actualValue: d.value_mid != null && Number(d.value_mid) > 0 ? Number(d.value_mid) : null,
@@ -269,7 +272,8 @@ export default function PortfolioReviewPackPage() {
       prev.map((p, i) => {
         if (i !== idx) return p;
         const next = { ...p, ...patch };
-        if (patch.entity_type === 'SMSF') next.includeEquity = false;
+        if (patch.entity_type === 'SMSF' || patch.entity_type === 'Unknown') next.includeEquity = false;
+        else if (patch.entity_type === 'Personal' || patch.entity_type === 'Trust or Company') next.includeEquity = true;
         return next;
       })
     );
@@ -447,6 +451,7 @@ export default function PortfolioReviewPackPage() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               action: 'save_metrics',
+              entity_type: p.entity_type,
               property_type: p.type,
               property_use: p.use,
               value_mid: p.actualValue,
