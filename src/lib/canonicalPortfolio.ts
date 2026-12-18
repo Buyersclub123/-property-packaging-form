@@ -31,7 +31,7 @@ export interface CanonicalHouseholdSummary {
   last_meeting_at: string | null;
   last_outcome: string | null;
   next_review_due: string | null;
-  review_bucket: 'sat_6m' | 'due_6_12m' | 'overdue_12m' | 'rebook' | 'never';
+  review_bucket: 'upcoming' | 'sat_6m' | 'due_6_12m' | 'overdue_12m' | 'rebook' | 'never';
   pending_claim_count: number;
   pack_count: number;
   health_flags: string[];
@@ -223,7 +223,7 @@ export async function listCanonicalHouseholds(): Promise<{
   const now = Date.now();
   const DAY = 86400_000;
   const consultantsSet = new Set<string>();
-  const reviewBuckets: Record<string, number> = { sat_6m: 0, due_6_12m: 0, overdue_12m: 0, rebook: 0, never: 0 };
+  const reviewBuckets: Record<string, number> = { upcoming: 0, sat_6m: 0, due_6_12m: 0, overdue_12m: 0, rebook: 0, never: 0 };
   let totalDeals = 0, activeDeals = 0, ownerConflicts = 0, unassigned = 0, pendingClaims = 0;
 
   const households: CanonicalHouseholdSummary[] = rows.map((r: any) => {
@@ -238,11 +238,14 @@ export async function listCanonicalHouseholds(): Promise<{
     if (isUnassigned) unassigned++;
 
     const lastSat = r.last_sat_at ? new Date(r.last_sat_at) : null;
+    const lastMtg = r.last_meeting_at ? new Date(r.last_meeting_at) : null;
     const cadence = Number(r.review_cadence_months || 12);
     let nextDue: string | null = null;
     let bucket: CanonicalHouseholdSummary['review_bucket'] = 'never';
 
-    if (lastSat) {
+    if (lastMtg && lastMtg.getTime() > now) {
+      bucket = 'upcoming';
+    } else if (lastSat) {
       const daysSince = (now - lastSat.getTime()) / DAY;
       const dueDate = new Date(lastSat);
       dueDate.setMonth(dueDate.getMonth() + cadence);

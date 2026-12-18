@@ -8,6 +8,7 @@ const fmtMoney = (n: number | null | undefined) =>
   n == null || !isFinite(Number(n)) ? '—' : '$' + Math.round(Number(n)).toLocaleString('en-AU');
 
 const BUCKET_META: Record<string, { label: string; cls: string }> = {
+  upcoming: { label: 'Booked (Upcoming)', cls: 'bg-sky-50 text-sky-800 border-sky-200' },
   sat_6m: { label: 'Sat <6m', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
   due_6_12m: { label: 'Due 6–12m', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
   overdue_12m: { label: 'Overdue >12m', cls: 'bg-red-50 text-red-800 border-red-200' },
@@ -83,7 +84,7 @@ export default function PortfolioReviewsPage() {
   const [histLoading, setHistLoading] = useState(false);
 
   const [mode, setMode] = useState<'directory' | 'cadence'>('directory');
-  const [kpiOpen, setKpiOpen] = useState(true);
+  const [kpiOpen, setKpiOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -578,6 +579,7 @@ export default function PortfolioReviewsPage() {
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
               >
                 <option value="">All Review Cadence</option>
+                <option value="upcoming">Booked (Upcoming)</option>
                 <option value="never">Never Reviewed</option>
                 <option value="overdue_12m">Overdue (&gt;12 months)</option>
                 <option value="rebook">No-Show / Rebook</option>
@@ -704,7 +706,7 @@ export default function PortfolioReviewsPage() {
                             {bm.label}
                           </span>
                           <div className="text-[10px] text-slate-500 mt-0.5">
-                            {h.last_sat_at ? `Last sat: ${h.last_sat_at}` : h.last_meeting_at ? `Last mtg: ${h.last_meeting_at}` : 'No meetings'}
+                            {h.review_bucket === 'upcoming' && h.last_meeting_at ? `Next mtg: ${h.last_meeting_at}` : h.last_sat_at ? `Last sat: ${h.last_sat_at}` : h.last_meeting_at ? `Last mtg: ${h.last_meeting_at}` : 'No meetings'}
                           </div>
                         </div>
 

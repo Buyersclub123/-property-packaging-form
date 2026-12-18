@@ -135,6 +135,7 @@ export default function CadencePlannerPage() {
         consultant: string;
         key: string;
         total: number;
+        upcoming: number;
         sat_6m: number;
         due_6_12m: number;
         overdue_12m: number;
@@ -152,6 +153,7 @@ export default function CadencePlannerPage() {
         consultant: label,
         key,
         total: 0,
+        upcoming: 0,
         sat_6m: 0,
         due_6_12m: 0,
         overdue_12m: 0,
