@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { CanonicalHouseholdSummary } from '@/lib/canonicalPortfolio';
+import CallListsPoc from './CallListsPoc';
 
 const fmtMoney = (n: number | null | undefined) =>
   n == null || !isFinite(Number(n)) ? '—' : '$' + Math.round(Number(n)).toLocaleString('en-AU');
@@ -37,7 +38,7 @@ function InfoTip({ text }: { text: string }) {
 }
 
 export default function PortfolioReviewsPage() {
-  const [tab, setTab] = useState<'directory' | 'history'>('directory');
+  const [tab, setTab] = useState<'directory' | 'calls' | 'history'>('directory');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [households, setHouseholds] = useState<CanonicalHouseholdSummary[]>([]);
@@ -381,6 +382,14 @@ export default function PortfolioReviewsPage() {
               Client Directory ({households.length.toLocaleString()})
             </button>
             <button
+              onClick={() => setTab('calls')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+                tab === 'calls' ? 'bg-[#FFD60A] text-[#1A1A1A]' : 'bg-neutral-800 text-neutral-200 hover:bg-neutral-700'
+              }`}
+            >
+              Call Lists (POC)
+            </button>
+            <button
               onClick={() => setTab('history')}
               className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
                 tab === 'history' ? 'bg-[#FFD60A] text-[#1A1A1A]' : 'bg-neutral-800 text-neutral-200 hover:bg-neutral-700'
@@ -592,6 +601,7 @@ export default function PortfolioReviewsPage() {
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
               >
                 <option value="">All Data Health</option>
+                <option value="Priority Booking">★ Priority Review Booking</option>
                 <option value="Owner Conflict">Owner Conflict</option>
                 <option value="No Owner">No Owner</option>
                 <option value="Unknown Entity">Unknown Entity</option>
@@ -679,11 +689,7 @@ export default function PortfolioReviewsPage() {
                               <span className="text-emerald-700 font-semibold">✓ Confirmed</span>
                             ) : h.health_flags.includes('Owner Conflict') ? (
                               <span className="text-amber-700 font-semibold">⚠ Conflict</span>
-                            ) : h.review_month ? (
-                              `Review: ${h.review_month}`
-                            ) : (
-                              '—'
-                            )}
+                            ) : null}
                           </div>
                         </div>
 
@@ -710,7 +716,47 @@ export default function PortfolioReviewsPage() {
                           </div>
                         </div>
 
-                        <div className="col-span-2 text-right flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <div className="col-span-2 text-right flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={async () => {
+                              const nextVal = !h.priority_review_booking;
+                              setHouseholds((prev) =>
+                                prev.map((row) =>
+                                  row.household_id === h.household_id
+                                    ? {
+                                        ...row,
+                                        priority_review_booking: nextVal,
+                                        health_flags: nextVal
+                                          ? Array.from(new Set([...row.health_flags, 'Priority Booking']))
+                                          : row.health_flags.filter((f) => f !== 'Priority Booking'),
+                                      }
+                                    : row
+                                )
+                              );
+                              await fetch(`/api/canonical-portfolio/households/${encodeURIComponent(h.household_id)}`, {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  action: 'toggle_priority_booking',
+                                  priority_review_booking: nextVal,
+                                  editor_email: editorEmail,
+                                }),
+                              });
+                              showToast(
+                                nextVal
+                                  ? `★ Prioritised ${h.display_name} for Portfolio Review booking`
+                                  : `Removed priority booking flag from ${h.display_name}`
+                              );
+                            }}
+                            title={h.priority_review_booking ? 'Prioritised for Portfolio Review booking (click to clear)' : 'Prioritise Portfolio Review booking for Call Centre'}
+                            className={`px-2.5 py-1.5 rounded-full text-[11px] font-bold border whitespace-nowrap transition ${
+                              h.priority_review_booking
+                                ? 'bg-amber-100 text-amber-950 border-amber-400 shadow-sm'
+                                : 'bg-white text-slate-600 border-slate-300 hover:border-amber-400 hover:text-amber-900'
+                            }`}
+                          >
+                            {h.priority_review_booking ? '★ Priority' : '☆ Priority'}
+                          </button>
                           <Link
                             href={`/portfolio-reviews/${encodeURIComponent(h.household_id)}/pack`}
                             className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-[#FFD60A] text-[#1A1A1A] hover:bg-[#F2CB00] whitespace-nowrap shadow-sm"
@@ -1099,8 +1145,23 @@ export default function PortfolioReviewsPage() {
               </div>
             )}
           </>
+        ) : tab === 'calls' ? (
+          <CallListsPoc
+            households={households}
+            consultants={consultants}
+            editorEmail={editorEmail}
+            onJumpToHousehold={(hhId) => {
+              setTab('directory');
+              setQ(hhId);
+              setConFilter('');
+              setBucketFilter('');
+              setHealthFilter('');
+              toggleExpand(hhId);
+            }}
+            onToast={showToast}
+          />
         ) : (
-          /* Edit History & Undo Tab (CTRT-style with Tool Selector!) */
+          /* Edit History Tab */
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>

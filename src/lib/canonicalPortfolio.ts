@@ -8,6 +8,8 @@ export interface CanonicalHouseholdSummary {
   consultant_conflict_detail: string | null;
   review_month: string | null;
   linked_emails: string[];
+  linked_phones: string[];
+  priority_review_booking: boolean;
   entity_types: string | null;
   search_tags: string;
   owner_confirmed_by: string | null;
@@ -184,6 +186,8 @@ export async function listCanonicalHouseholds(): Promise<{
       h.consultant_conflict_detail,
       h.review_month,
       h.linked_emails,
+      h.linked_phones,
+      COALESCE(h.priority_review_booking, FALSE) AS priority_review_booking,
       h.entity_types,
       h.search_tags,
       h.owner_confirmed_by,
@@ -270,6 +274,7 @@ export async function listCanonicalHouseholds(): Promise<{
       flags.push('No Rent');
     }
     if (Number(r.unknown_entity_count || 0) > 0) flags.push('Unknown Entity');
+    if (r.priority_review_booking) flags.push('Priority Booking');
     if (bucket === 'overdue_12m' || bucket === 'rebook') flags.push('Review Overdue');
 
     return {
@@ -280,6 +285,8 @@ export async function listCanonicalHouseholds(): Promise<{
       consultant_conflict_detail: r.consultant_conflict_detail,
       review_month: r.review_month,
       linked_emails: Array.isArray(r.linked_emails) ? r.linked_emails : [],
+      linked_phones: Array.isArray(r.linked_phones) ? r.linked_phones : [],
+      priority_review_booking: Boolean(r.priority_review_booking),
       entity_types: r.entity_types,
       search_tags: r.search_tags || r.display_name,
       owner_confirmed_by: r.owner_confirmed_by,
