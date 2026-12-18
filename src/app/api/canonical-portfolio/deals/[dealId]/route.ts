@@ -62,6 +62,23 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ dealId: s
           WHERE deal_id = ${dealId}
         `;
       }
+      if (typeof body.purchased_through_bc === 'boolean' && body.purchased_through_bc !== Boolean(cur.purchased_through_bc)) {
+        const nextBc = body.purchased_through_bc;
+        await sql`
+          UPDATE canonical_deals
+          SET purchased_through_bc = ${nextBc},
+              in_year_summary = CASE WHEN ${nextBc} = FALSE THEN FALSE ELSE in_year_summary END,
+              updated_at = NOW()
+          WHERE deal_id = ${dealId}
+        `;
+        await logCanonicalEdit({
+          entityType: 'deal', entityId: dealId, entityLabel: label,
+          action: 'update', fieldName: 'purchased_through_bc',
+          oldValue: Boolean(cur.purchased_through_bc), newValue: nextBc,
+          editedByEmail: editorEmail, editedByName: editorName,
+          reason: nextBc ? 'Marked as Buyers Club facilitated deal' : 'Marked as External (Non-BC) property',
+        });
+      }
       if (body.value_mid !== undefined && body.value_mid !== '' && body.value_mid !== null) {
         const valMid = Number(body.value_mid);
         const valSrc = String(body.val_source || 'Consultant entered').trim();

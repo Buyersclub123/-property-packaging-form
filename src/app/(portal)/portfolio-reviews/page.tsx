@@ -366,7 +366,7 @@ export default function PortfolioReviewsPage() {
                 </h1>
               </div>
               <p className="text-xs text-neutral-400 mt-0.5">
-                Canonical Single Source of Truth (Neon Postgres · v31 baseline + live GHL lifecycle) · All edits logged with Undo
+                Client portfolios, valuations, and review packs · All edits logged in Edit History
               </p>
             </div>
           </div>
@@ -621,7 +621,7 @@ export default function PortfolioReviewsPage() {
             {error && <div className="bg-red-50 border border-red-200 text-red-800 rounded-lg p-3 mb-4 text-xs">{error}</div>}
             {loading ? (
               <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-                Loading canonical households from Neon Postgres…
+                Loading client portfolios…
               </div>
             ) : (
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
@@ -824,6 +824,16 @@ export default function PortfolioReviewsPage() {
                                                 }`}>
                                                   {isResold ? d.sold_or_resold : d.settled_or_inflight}
                                                 </span>
+                                                {d.purchased_through_bc === false && (
+                                                  <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold mr-1 bg-orange-50 text-orange-800 border border-orange-200" title="Client-owned property not facilitated by Buyers Club (excluded from Year Wrapped)">
+                                                    External (Non-BC)
+                                                  </span>
+                                                )}
+                                                {d.property_use === 'PPOR' && (
+                                                  <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                                    PPOR
+                                                  </span>
+                                                )}
                                                 <div className="text-[10px] mt-0.5 flex items-center gap-1 flex-wrap">
                                                   <span className={`px-1.5 py-0.2 rounded font-semibold ${
                                                     !d.entity_type || d.entity_type === 'Unknown'
@@ -861,6 +871,8 @@ export default function PortfolioReviewsPage() {
                                                     setEditingDealId(editingDealId === d.deal_id ? null : d.deal_id);
                                                     setDealForm({
                                                       entity_type: d.entity_type || 'Unknown',
+                                                      purchased_through_bc: d.purchased_through_bc !== false,
+                                                      property_use: d.property_use || 'Investment',
                                                       value_mid: d.value_mid ?? '',
                                                       val_source: d.val_source || 'Consultant entered',
                                                       current_rent_pw: d.current_rent_pw ?? '',
@@ -903,6 +915,28 @@ export default function PortfolioReviewsPage() {
                                                         <option value="Personal">Personal</option>
                                                         <option value="Trust or Company">Trust or Company</option>
                                                         <option value="SMSF">SMSF</option>
+                                                      </select>
+                                                    </div>
+                                                    <div>
+                                                      <label className="block text-[10px] font-semibold text-slate-600">Facilitated by BC?</label>
+                                                      <select
+                                                        value={dealForm.purchased_through_bc === false ? 'false' : 'true'}
+                                                        onChange={(e) => setDealForm({ ...dealForm, purchased_through_bc: e.target.value === 'true' })}
+                                                        className="w-36 px-2 py-1 text-xs border rounded bg-white font-semibold"
+                                                      >
+                                                        <option value="true">Yes — BC Deal</option>
+                                                        <option value="false">No — External</option>
+                                                      </select>
+                                                    </div>
+                                                    <div>
+                                                      <label className="block text-[10px] font-semibold text-slate-600">Use</label>
+                                                      <select
+                                                        value={dealForm.property_use || 'Investment'}
+                                                        onChange={(e) => setDealForm({ ...dealForm, property_use: e.target.value })}
+                                                        className="w-28 px-2 py-1 text-xs border rounded bg-white"
+                                                      >
+                                                        <option value="Investment">Investment</option>
+                                                        <option value="PPOR">PPOR</option>
                                                       </select>
                                                     </div>
                                                     <div>
