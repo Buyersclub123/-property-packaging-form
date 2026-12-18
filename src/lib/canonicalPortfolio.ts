@@ -101,9 +101,14 @@ export async function listCanonicalHouseholds(): Promise<{
       FROM canonical_property_dwellings
       GROUP BY deal_id
     ),
+    hh_deal_links AS (
+      SELECT deal_id, household_id FROM canonical_deals
+      UNION
+      SELECT deal_id, household_id FROM canonical_deal_households
+    ),
     deal_agg AS (
       SELECT
-        d.household_id,
+        hl.household_id,
         COUNT(*)::int AS total_deals,
         COUNT(*) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%')::int AS active_deals,
         COUNT(*) FILTER (WHERE d.settled_or_inflight = 'Settled' AND d.sold_or_resold NOT ILIKE 'yes%')::int AS settled_deals,
@@ -118,10 +123,11 @@ export async function listCanonicalHouseholds(): Promise<{
         COUNT(dr.rent_pw) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%' AND dr.rent_pw > 0)::int AS rent_count,
         COUNT(*) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%' AND (d.entity_type IS NULL OR TRIM(d.entity_type) = '' OR d.entity_type = 'Unknown'))::int AS unknown_entity_count,
         COALESCE(SUM(dr.rent_pw) FILTER (WHERE d.sold_or_resold NOT ILIKE 'yes%'), 0)::numeric AS total_rent_pw
-      FROM canonical_deals d
+      FROM hh_deal_links hl
+      JOIN canonical_deals d ON d.deal_id = hl.deal_id
       LEFT JOIN latest_val lv ON lv.deal_id = d.deal_id
       LEFT JOIN deal_rent dr ON dr.deal_id = d.deal_id
-      GROUP BY d.household_id
+      GROUP BY hl.household_id
     ),
     pr_mtgs AS (
       SELECT
@@ -346,12 +352,21 @@ export async function getCanonicalHouseholdDetail(householdId: string) {
       d.*,
       lv.value_low, lv.value_mid, lv.value_high, lv.val_source, lv.val_date, lv.verified_by_consultant,
       ld.current_rent_pw, ld.occupancy, ld.rent_source, ld.rent_date,
-      ll.lender, ll.loan_balance, ll.loan_type, ll.interest_rate, ll.offset_balance, ll.loan_source, ll.loan_date
+      ll.lender, ll.loan_balance, ll.loan_type, ll.interest_rate, ll.offset_balance, ll.loan_source, ll.loan_date,
+      (dh.deal_id IS NOT NULL) AS is_shared,
+      dh.ownership_pct,
+      (
+        SELECT STRING_AGG(oh.display_name, ', ' ORDER BY oh.display_name)
+        FROM canonical_deal_households odh
+        JOIN canonical_households oh ON oh.household_id = odh.household_id
+        WHERE odh.deal_id = d.deal_id AND odh.household_id <> ${householdId}
+      ) AS co_owner_names
     FROM canonical_deals d
+    LEFT JOIN canonical_deal_households dh ON dh.deal_id = d.deal_id AND dh.household_id = ${householdId}
     LEFT JOIN latest_val lv ON lv.deal_id = d.deal_id
     LEFT JOIN latest_dw ld ON ld.deal_id = d.deal_id
     LEFT JOIN latest_loan ll ON ll.deal_id = d.deal_id
-    WHERE d.household_id = ${householdId}
+    WHERE d.household_id = ${householdId} OR dh.household_id = ${householdId}
     ORDER BY (d.sold_or_resold ILIKE 'yes%') ASC, COALESCE(d.unconditional_year, 2099) ASC, d.prop_num_in_hh ASC
   `;
 

@@ -48,7 +48,16 @@ export default function PortfolioReviewsPage() {
   const [conFilter, setConFilter] = useState('');
   const [bucketFilter, setBucketFilter] = useState('');
   const [healthFilter, setHealthFilter] = useState('');
-  const [sortBy, setSortBy] = useState<'deals' | 'health' | 'cost' | 'name'>('deals');
+  const [sortBy, setSortBy] = useState<'deals' | 'health' | 'cost' | 'name' | 'owner' | 'cadence'>('deals');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const handleHeaderSort = (col: 'deals' | 'cost' | 'name' | 'owner' | 'cadence') => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir(col === 'name' || col === 'owner' ? 'asc' : 'desc');
+    }
+  };
   const [limit, setLimit] = useState(60);
 
   // Expanded household detail cache
@@ -67,7 +76,7 @@ export default function PortfolioReviewsPage() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Edit History state
-  const [histTool, setHistTool] = useState('canonical-portfolio-reviews');
+  const [histTool, setHistTool] = useState('ALL');
   const [histTools, setHistTools] = useState<string[]>(['canonical-portfolio-reviews']);
   const [histRows, setHistRows] = useState<any[]>([]);
   const [histQ, setHistQ] = useState('');
@@ -258,14 +267,28 @@ export default function PortfolioReviewsPage() {
       return true;
     });
 
+    const CADENCE_RANK: Record<string, number> = {
+      overdue_12m: 6,
+      due_6_12m: 5,
+      never: 4,
+      booked_noshow: 3,
+      sat_0_6m: 2,
+    };
+    const mult = sortDir === 'asc' ? 1 : -1;
     list = [...list].sort((a, b) => {
-      if (sortBy === 'health') return a.health_score - b.health_score || b.active_deals - a.active_deals;
-      if (sortBy === 'cost') return b.active_purchase_cost - a.active_purchase_cost;
-      if (sortBy === 'name') return a.display_name.localeCompare(b.display_name);
-      return b.active_deals - a.active_deals || b.active_purchase_cost - a.active_purchase_cost;
+      if (sortBy === 'health') return (a.health_score - b.health_score) * mult || b.active_deals - a.active_deals;
+      if (sortBy === 'cost') return (a.active_purchase_cost - b.active_purchase_cost) * mult;
+      if (sortBy === 'name') return a.display_name.localeCompare(b.display_name) * mult;
+      if (sortBy === 'owner') return (a.consultant_name || 'zzz').localeCompare(b.consultant_name || 'zzz') * mult || a.display_name.localeCompare(b.display_name);
+      if (sortBy === 'cadence') {
+        const ra = CADENCE_RANK[a.review_bucket] || 0;
+        const rb = CADENCE_RANK[b.review_bucket] || 0;
+        return (ra - rb) * mult || (a.last_meeting_at || '').localeCompare(b.last_meeting_at || '') * mult;
+      }
+      return (a.active_deals - b.active_deals) * mult || (a.active_purchase_cost - b.active_purchase_cost) * mult;
     });
     return list;
-  }, [households, q, conFilter, bucketFilter, healthFilter, sortBy]);
+  }, [households, q, conFilter, bucketFilter, healthFilter, sortBy, sortDir]);
 
   const liveKpis = useMemo(() => {
     let activeDeals = 0;
@@ -362,7 +385,7 @@ export default function PortfolioReviewsPage() {
                 tab === 'history' ? 'bg-[#FFD60A] text-[#1A1A1A]' : 'bg-neutral-800 text-neutral-200 hover:bg-neutral-700'
               }`}
             >
-              Edit History &amp; Undo
+              Edit History
             </button>
           </div>
         </div>
@@ -576,13 +599,19 @@ export default function PortfolioReviewsPage() {
               </select>
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
+                onChange={(e) => {
+                  const v = e.target.value as any;
+                  setSortBy(v);
+                  setSortDir(v === 'name' || v === 'owner' || v === 'health' ? 'asc' : 'desc');
+                }}
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
               >
                 <option value="deals">Sort: Most Active Props</option>
                 <option value="health">Sort: Worst Data Health</option>
                 <option value="cost">Sort: Highest Cost</option>
                 <option value="name">Sort: Client Name (A–Z)</option>
+                <option value="owner">Sort: Consultant Owner</option>
+                <option value="cadence">Sort: Review Cadence</option>
               </select>
               <span className="text-xs text-slate-500 ml-auto">
                 Showing <strong>{Math.min(limit, filtered.length)}</strong> of <strong>{filtered.length}</strong>
@@ -596,12 +625,22 @@ export default function PortfolioReviewsPage() {
               </div>
             ) : (
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                <div className="grid grid-cols-12 gap-2 px-4 py-2.5 bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                  <div className="col-span-3">Client / Household</div>
-                  <div className="col-span-2">Consultant Owner</div>
-                  <div className="col-span-1 text-right">Active</div>
-                  <div className="col-span-2 text-right">Purchase / Val</div>
-                  <div className="col-span-2">Review Cadence</div>
+                <div className="grid grid-cols-12 gap-2 px-4 py-2.5 bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-600 select-none">
+                  <button type="button" onClick={() => handleHeaderSort('name')} className="col-span-3 text-left hover:text-slate-900 flex items-center gap-1">
+                    Client / Household <span className="text-[10px] opacity-70">{sortBy === 'name' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                  </button>
+                  <button type="button" onClick={() => handleHeaderSort('owner')} className="col-span-2 text-left hover:text-slate-900 flex items-center gap-1">
+                    Consultant Owner <span className="text-[10px] opacity-70">{sortBy === 'owner' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                  </button>
+                  <button type="button" onClick={() => handleHeaderSort('deals')} className="col-span-1 text-right hover:text-slate-900 flex items-center justify-end gap-1">
+                    Active <span className="text-[10px] opacity-70">{sortBy === 'deals' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                  </button>
+                  <button type="button" onClick={() => handleHeaderSort('cost')} className="col-span-2 text-right hover:text-slate-900 flex items-center justify-end gap-1">
+                    Purchase / Val <span className="text-[10px] opacity-70">{sortBy === 'cost' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                  </button>
+                  <button type="button" onClick={() => handleHeaderSort('cadence')} className="col-span-2 text-left hover:text-slate-900 flex items-center gap-1">
+                    Review Cadence <span className="text-[10px] opacity-70">{sortBy === 'cadence' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                  </button>
                   <div className="col-span-2 text-right">Action</div>
                 </div>
 
@@ -799,6 +838,13 @@ export default function PortfolioReviewsPage() {
                                                   </span>
                                                   {d.entity_name && <span className="text-slate-500 truncate max-w-[180px]">{d.entity_name}</span>}
                                                 </div>
+                                                {d.is_shared && (
+                                                  <div className="mt-1">
+                                                    <span className="inline-block px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold">
+                                                      Joint{d.co_owner_names ? ` with ${d.co_owner_names}` : ''} · {d.ownership_pct != null ? `${d.ownership_pct}%` : 'Ownership % Unconfirmed'}
+                                                    </span>
+                                                  </div>
+                                                )}
                                               </td>
                                               <td className="p-2 text-right tabular-nums font-medium">{fmtMoney(d.purchase_price)}</td>
                                               <td className="p-2 text-right tabular-nums">
@@ -921,9 +967,31 @@ export default function PortfolioReviewsPage() {
                                 <div className="bg-white border border-slate-200 rounded-lg p-3">
                                   <div className="text-xs font-bold mb-2">Related Clients ({detail.relationships.length})</div>
                                   {detail.relationships.map((r: any) => (
-                                    <div key={r.id} className="text-xs flex justify-between py-1 border-b border-slate-100">
-                                      <span className="font-medium">{r.related_name}</span>
-                                      <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 text-[10px] font-semibold">{r.relationship_type}</span>
+                                    <div key={r.id} className="text-xs py-1.5 border-b border-slate-100">
+                                      <div className="flex items-center justify-between gap-2">
+                                        {r.related_household_id ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setQ(r.related_household_id);
+                                              toggleExpand(r.related_household_id);
+                                            }}
+                                            className="font-semibold text-blue-700 hover:underline text-left"
+                                            title={`Jump to ${r.related_household_id}`}
+                                          >
+                                            {r.related_name} →
+                                          </button>
+                                        ) : (
+                                          <span className="font-medium">{r.related_name}</span>
+                                        )}
+                                        <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 text-[10px] font-semibold shrink-0">{r.relationship_type}</span>
+                                      </div>
+                                      {(r.notes || r.include_in_rollup === false) && (
+                                        <div className="text-[10px] text-slate-500 mt-0.5">
+                                          {r.include_in_rollup === false && <span className="font-semibold text-amber-700 mr-1">$0 in portfolio total ·</span>}
+                                          {r.notes}
+                                        </div>
+                                      )}
                                     </div>
                                   ))}
                                   <div className="flex gap-1 mt-2">
@@ -1000,7 +1068,7 @@ export default function PortfolioReviewsPage() {
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
-                <h2 className="text-sm font-bold">Baseline Edit History &amp; 1-Click Undo</h2>
+                <h2 className="text-sm font-bold">Baseline Edit History</h2>
                 <p className="text-xs text-slate-500">Reads from shared <code>app_edit_log</code> — filter by tool to review edits across any baseline tool.</p>
               </div>
               <div className="flex items-center gap-2">
@@ -1033,47 +1101,72 @@ export default function PortfolioReviewsPage() {
             ) : histRows.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">No edits logged for this tool yet.</div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
+              <div className="w-full">
+                <table className="w-full table-fixed text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 text-left">
-                      <th className="p-2">When</th>
-                      <th className="p-2">Tool</th>
-                      <th className="p-2">Who</th>
-                      <th className="p-2">Record</th>
-                      <th className="p-2">Field</th>
-                      <th className="p-2">Before → After</th>
-                      <th className="p-2 text-right">Undo</th>
+                      <th className="p-2 w-[20%]">When (Sydney) &amp; Who</th>
+                      <th className="p-2 w-[25%]">Record / Field</th>
+                      <th className="p-2 w-[55%]">Before → After &amp; Reason</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {histRows.map((r: any) => (
-                      <tr key={r.id} className="border-b border-slate-100">
-                        <td className="p-2 whitespace-nowrap text-slate-500">{String(r.edited_at).replace('T', ' ').slice(0, 16)}</td>
-                        <td className="p-2"><span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-medium">{r.tool_name}</span></td>
-                        <td className="p-2 font-medium">{r.edited_by_name || r.edited_by_email}</td>
-                        <td className="p-2">{r.entity_label || r.entity_id}</td>
-                        <td className="p-2 font-mono text-[11px]">{r.field_name}</td>
-                        <td className="p-2 text-[11px]">
-                          <span className="text-slate-400 line-through mr-1">{JSON.stringify(r.old_value)}</span>
-                          → <span className="font-semibold text-slate-900">{JSON.stringify(r.new_value)}</span>
+                    {histRows.map((r: any) => {
+                      const sydneyTime = r.edited_at
+                        ? new Date(r.edited_at).toLocaleString('en-AU', {
+                            timeZone: 'Australia/Sydney',
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: true,
+                          })
+                        : '—';
+                      const isGrp = typeof r.entity_id === 'string' && r.entity_id.startsWith('GRP-');
+                      return (
+                      <tr key={r.id} className="border-b border-slate-100 align-top">
+                        <td className="p-2 break-words">
+                          <div className="text-slate-700 font-medium">{sydneyTime} <span className="text-[10px] text-slate-400">SYD</span></div>
+                          <div className="text-[11px] text-slate-600 mt-0.5">{r.edited_by_name || r.edited_by_email}</div>
+                          <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-100 text-[10px] text-slate-500">{r.tool_name}</span>
                         </td>
-                        <td className="p-2 text-right">
-                          {r.reverted_by_log_id ? (
-                            <span className="text-[10px] text-slate-400">Undone</span>
-                          ) : r.action === 'undo' ? (
-                            <span className="text-[10px] text-blue-600">Revert</span>
-                          ) : (
-                            <button
-                              onClick={() => undoEdit(r.id)}
-                              className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-100 text-[11px] font-medium"
-                            >
-                              Undo
-                            </button>
+                        <td className="p-2 break-words">
+                          <div className="font-medium text-slate-900">{r.entity_label || r.entity_id}</div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            {r.entity_id && (
+                              isGrp ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTab('directory');
+                                    setQ(r.entity_id);
+                                    setExpandedId(r.entity_id);
+                                    loadDetail(r.entity_id);
+                                  }}
+                                  className="font-mono text-[10px] text-blue-700 hover:underline"
+                                  title={`Open ${r.entity_id} in Client Directory`}
+                                >
+                                  {r.entity_id} →
+                                </button>
+                              ) : (
+                                <span className="font-mono text-[10px] text-slate-500">{r.entity_id}</span>
+                              )
+                            )}
+                            <span className="font-mono text-[10px] px-1 py-0.5 rounded bg-slate-100 text-slate-600">{r.field_name}</span>
+                          </div>
+                        </td>
+                        <td className="p-2 text-[11px] break-words">
+                          <div className="break-all">
+                            <span className="text-slate-400 line-through mr-1">{JSON.stringify(r.old_value)}</span>
+                            → <span className="font-semibold text-slate-900">{JSON.stringify(r.new_value)}</span>
+                          </div>
+                          {r.reason && (
+                            <div className="text-[10px] text-slate-500 mt-1">{r.reason}</div>
                           )}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

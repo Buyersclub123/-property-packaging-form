@@ -34,12 +34,12 @@ export async function POST(req: NextRequest) {
         deal_id, household_id, client_name, property_address, state,
         purchase_price, settled_or_inflight, sold_or_resold, in_year_summary,
         entity_type, property_type, property_use, purchased_through_bc,
-        milestone_date, baseline_tag
+        milestone_date
       ) VALUES (
         ${dealId}, ${householdId}, ${hh.display_name}, ${address}, ${state},
         ${price}, 'Settled', 'No', FALSE,
         ${entityType}, ${propertyType}, ${propertyUse}, FALSE,
-        ${body.milestone_date || null}, 'external-consultant-added'
+        ${body.milestone_date || null}
       )
     `;
 
